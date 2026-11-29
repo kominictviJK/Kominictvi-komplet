@@ -530,12 +530,19 @@ export async function buildVisitPdf(d, customer, s) {
     return new Blob([await doc.save()], { type: 'application/pdf' });
   }
   if (d.kind === 'zprava') {
-    // jeden komín: zkusit vše na jeden list (kompaktně)
+    // zkusit zprávu na jeden list (i u víc komínů), doklad zvlášť na druhý
     const sep = !!s.dokumenty?.dokladZvlast;
-    if (d.chimneys.length === 1) {
-      const c = await renderVisit(d, customer, s, object, false, !sep);
-      if (c.pages === (sep ? 2 : 1)) return c.blob;
-      if (sep) { const c2 = await renderVisit(d, customer, s, object, false, true); if (c2.pages === 2) return c2.blob; }
+    const c = await renderVisit(d, customer, s, object, false, !sep || d.chimneys.length > 1);
+    if (c.pages === (sep ? 2 : 1)) return c.blob;
+    if (sep) {
+      const c2 = await renderVisit(d, customer, s, object, false, true);
+      if (c2.pages === 2) return c2.blob;
+      // nevejde-li se zpráva na 1 list: raději 2 listy celkem (doklad pod závěrem na 2. listu) než 3
+      const s2 = { ...s, dokumenty: { ...s.dokumenty, dokladZvlast: false } };
+      const c3 = await renderVisit(d, customer, s2, object, false, true);
+      if (c3.pages === 2) return c3.blob;
+      const c4 = await renderVisit(d, customer, s2, object, true, true);
+      if (c4.pages === 2) return c4.blob;
     }
     // zkusit bez zalomení; když je víc stran, zalomit před „Zjištění“ (jako vzor: 1. strana popis, 2. strana výsledek)
     const a = await renderVisit(d, customer, s, object, false);
