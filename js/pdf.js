@@ -530,9 +530,17 @@ export async function buildVisitPdf(d, customer, s) {
     return new Blob([await doc.save()], { type: 'application/pdf' });
   }
   if (d.kind === 'zprava') {
-    // zkusit zprávu na jeden list (i u víc komínů), doklad zvlášť na druhý
     const sep = !!s.dokumenty?.dokladZvlast;
-    const c = await renderVisit(d, customer, s, object, false, !sep || d.chimneys.length > 1);
+    // víc komínů: 1. list = údaje a popis komínů, 2. list = zjištění, závěr a pod ním doklad (vyvážené, max. 2 listy)
+    if (d.chimneys.length > 1) {
+      const s2 = { ...s, dokumenty: { ...s.dokumenty, dokladZvlast: false } };
+      for (const compact of [false, true]) {
+        const v = await renderVisit(d, customer, s2, object, true, compact);
+        if (v.pages === 2) return v.blob;
+      }
+    }
+    // jeden komín: zpráva na jeden list, doklad zvlášť na druhý
+    const c = await renderVisit(d, customer, s, object, false, !sep);
     if (c.pages === (sep ? 2 : 1)) return c.blob;
     if (sep) {
       const c2 = await renderVisit(d, customer, s, object, false, true);
