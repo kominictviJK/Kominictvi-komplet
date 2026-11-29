@@ -447,3 +447,5 @@ label.chip input { accent-color: var(--bronze); }
 .day-list .drop-only { display: none; }
 .day-list.dragging .drop-only { display: flex; }
 .drop-zone { height: 58px; align-items: center; justify-content: center; border: 2px dashed var(--line-2); border-radius: var(--radius); color: var(--muted); font-size: 15px; margin-bottom: 10px; }
+.row-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+.row-btns .btn { flex: 1 1 auto; justify-content: center; }

@@ -228,10 +228,18 @@ function chimneyBlock(ctx, k, idx, total, stampImgs) {
   ctx.y = top + h + 6;
 }
 
-function stampAndSign(ctx, x, y, { stamp, sign }, caption) {
+function stampAndSign(ctx, x, y, { stamp, sign, combined }, caption) {
+  if (stamp && combined) {
+    // razítko s podpisem vcelku (jak je na skenu) – podpis smí přesahovat nahoru i dolů
+    const k = Math.min(150 / stamp.width, 92 / stamp.height), w = stamp.width * k, h = stamp.height * k;
+    ctx.image(stamp, x + 75 - w / 2, y + 24 - h / 2, w, h);
+    ctx.text(caption, x + 75 - ctx.width(caption, ctx.f.r, 7) / 2, y + 51, { size: 7, color: C.muted });
+    return;
+  }
   if (stamp) {
-    const w = 120, h = Math.min(56, w * stamp.height / stamp.width);
-    ctx.image(stamp, x + 15, y + 2, h * stamp.width / stamp.height, h);
+    // vejít se do 140 × 46 bodů, na střed nad popiskem
+    const k = Math.min(140 / stamp.width, 46 / stamp.height), w = stamp.width * k, h = stamp.height * k;
+    ctx.image(stamp, x + 75 - w / 2, y + 2 + (46 - h) / 2, w, h);
   } else {
     ctx.ellipse(x + 75, y + 30, 55, 25, { borderColor: C.stamp, borderWidth: 1.3 });
     ctx.text('KOMINICTVÍ', x + 75 - ctx.width('KOMINICTVÍ', ctx.f.b, 7) / 2, y + 17, { font: ctx.f.b, size: 7, color: C.stamp });
@@ -239,10 +247,11 @@ function stampAndSign(ctx, x, y, { stamp, sign }, caption) {
     ctx.text('(razítko doplníš v Nastavení)', x + 75 - ctx.width('(razítko doplníš v Nastavení)', ctx.f.r, 6) / 2, y + 36, { size: 6, color: C.stamp });
   }
   if (sign) {
-    const h = 32, w = h * sign.width / sign.height;
-    ctx.image(sign, x + 75 - Math.min(w, 130) / 2, y + 16, Math.min(w, 130), Math.min(w, 130) * sign.height / sign.width);
+    // podpis přes razítko jako při ručním podpisu: max 120 × 50 bodů
+    const k = Math.min(120 / sign.width, 50 / sign.height), w = sign.width * k, h = sign.height * k;
+    ctx.image(sign, x + 75 - w / 2, y + (stamp ? 0 : 14) + (50 - h) / 2, w, h);
   }
-  ctx.text(caption, x + 75 - ctx.width(caption, ctx.f.r, 7) / 2, y + 49, { size: 7, color: C.muted });
+  ctx.text(caption, x + 75 - ctx.width(caption, ctx.f.r, 7) / 2, y + 51, { size: 7, color: C.muted });
 }
 
 function receipt(ctx, d, customer, s, payerSign, stampImgs, standalone) {
@@ -294,8 +303,8 @@ function receipt(ctx, d, customer, s, payerSign, stampImgs, standalone) {
       ctx.text(`účet ${s.firma.ucet}`, qx + size + 8, top + 15, { size: 7.5, color: C.muted });
     }
   }
-  stampAndSign(ctx, W - M - 150, top - 8, stampImgs, `přijal: ${s.firma.jmeno.split('–')[0].trim()}`);
-  ctx.y = top + 52;
+  stampAndSign(ctx, W - M - 150, top + 2, stampImgs, `přijal: ${s.firma.jmeno.split('–')[0].trim()}`);
+  ctx.y = top + 62;
 }
 
 // Příloha: fotodokumentace (6 fotek na stranu, se štítkem a poznámkou)
@@ -467,6 +476,7 @@ function footers(ctx, s, no) {
 
 async function images(doc, d, s) {
   const emb = async (u) => (u ? doc.embedPng(dataUrlBytes(u)) : null);
+  if (s.firma.razitkoSPodpisem) return { stamp: await emb(s.firma.razitkoSPodpisem), sign: null, combined: true, payer: await emb(d.signature) };
   return { stamp: await emb(s.firma.razitko), sign: await emb(s.firma.podpis), payer: await emb(d.signature) };
 }
 

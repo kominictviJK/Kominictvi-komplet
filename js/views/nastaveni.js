@@ -1,6 +1,6 @@
 // Nastavení – sekce vlevo, obsah vpravo; změny platí od teď (vydané dokumenty se nemění)
 import { settings, saveSettings, guideSteps } from '../settings.js';
-import { signaturePad, stampFromPhoto } from '../signature.js';
+import { signaturePad, stampFromPhoto, inkFromImage } from '../signature.js';
 import { TEXTS } from '../texts.js';
 import { geocode } from '../mapy.js';
 import { counterState } from '../numbering.js';
@@ -114,13 +114,20 @@ function renderForm(box, section, s) {
         </div>
         <div class="card" style="display:flex;flex-direction:column;gap:10px">
           <h3>Razítko</h3>
-          <div class="stamp-tile">${s.firma.razitko ? html`<img src="${s.firma.razitko}" alt="Razítko">` : html`<span class="sub">Vyfoť razítko otisknuté na bílém papíře – pozadí se odstraní samo.</span>`}</div>
-          <label class="btn ${s.firma.razitko ? 'soft' : 'primary'}">${s.firma.razitko ? 'Vyfotit znovu' : 'Vyfotit razítko'}<input type="file" accept="image/*" capture="environment" id="stamp-file" hidden></label>
+          <div class="stamp-tile">${s.firma.razitkoSPodpisem ? html`<img src="${s.firma.razitkoSPodpisem}" alt="Razítko s podpisem">` : s.firma.razitko ? html`<img src="${s.firma.razitko}" alt="Razítko">` : html`<span class="sub">Vyfoť razítko otisknuté na bílém papíře – pozadí se odstraní samo.</span>`}</div>
+          <div class="row-btns">
+            <label class="btn ${s.firma.razitko ? 'soft' : 'primary'}">${s.firma.razitko ? 'Vyfotit znovu' : 'Vyfotit razítko'}<input type="file" accept="image/*" capture="environment" id="stamp-file" hidden></label>
+            <label class="btn soft">Ze souboru<input type="file" accept="image/*" id="stamp-upload" hidden></label>
+          </div>
+          <span class="sub">Sken razítka i s modrým podpisem se rozdělí sám: černé = razítko, modré = podpis.</span>
         </div>
         <div class="card" style="display:flex;flex-direction:column;gap:10px">
           <h3>Podpis</h3>
           <div class="stamp-tile">${s.firma.podpis ? html`<img src="${s.firma.podpis}" alt="Podpis">` : html`<span class="sub">Podepíšeš se Pencilem, podpis se vloží na všechny dokumenty.</span>`}</div>
-          <button class="btn ${s.firma.podpis ? 'soft' : 'primary'}" data-act="sign">${s.firma.podpis ? 'Podepsat znovu' : 'Podepsat Pencilem'}</button>
+          <div class="row-btns">
+            <button class="btn ${s.firma.podpis ? 'soft' : 'primary'}" data-act="sign">${s.firma.podpis ? 'Podepsat znovu' : 'Podepsat Pencilem'}</button>
+            <label class="btn soft">Ze souboru<input type="file" accept="image/*" id="sign-upload" hidden></label>
+          </div>
         </div>
       </div>` : ''}
   `);
@@ -137,8 +144,29 @@ function renderForm(box, section, s) {
     if (!file) return;
     toast('Zpracovávám razítko…');
     const png = await stampFromPhoto(file);
-    await saveSettings({ firma: { razitko: png } });
+    await saveSettings({ firma: { razitko: png, razitkoSPodpisem: null } });
     toast('Razítko uloženo');
+    renderForm(box, section, settings());
+  });
+  box.querySelector('#stamp-upload')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    toast('Zpracovávám obrázek…');
+    const { stamp, sign, both } = await inkFromImage(file);
+    if (!stamp && !sign) { toast('Na obrázku jsem nenašel razítko'); return; }
+    // razítko s podpisem se na dokumenty vkládá vcelku, přesně jak je na obrázku
+    await saveSettings({ firma: { ...(stamp ? { razitko: stamp } : {}), ...(sign ? { podpis: sign } : {}), razitkoSPodpisem: both || null } });
+    toast(stamp && sign ? 'Razítko i podpis uloženy' : sign ? 'Podpis uložen' : 'Razítko uloženo');
+    renderForm(box, section, settings());
+  });
+  box.querySelector('#sign-upload')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const ink = await inkFromImage(file);
+    const sign = ink.sign || ink.stamp; // modrý podpis, jinak cokoli tmavého
+    if (!sign) { toast('Na obrázku jsem podpis nenašel'); return; }
+    await saveSettings({ firma: { podpis: sign, razitkoSPodpisem: null } });
+    toast('Podpis uložen');
     renderForm(box, section, settings());
   });
   box.querySelector('[data-act="sign"]')?.addEventListener('click', async () => {
@@ -154,7 +182,7 @@ function renderForm(box, section, s) {
     const v = await result;
     if (v === 'clear') { box.querySelector('[data-act="sign"]').click(); return; }
     if (!v) return;
-    await saveSettings({ firma: { podpis: v } });
+    await saveSettings({ firma: { podpis: v, razitkoSPodpisem: null } });
     toast('Podpis uložen');
     renderForm(box, section, settings());
   });

@@ -121,3 +121,68 @@ export async function stampFromPhoto(file) {
   out.getContext('2d').drawImage(c, minX - pad, minY - pad, out.width, out.height, 0, 0, out.width, out.height);
   return out.toDataURL('image/png');
 }
+
+// Obrázek s razítkem a podpisem (sken / foto): odstraní papír a rozdělí podle barvy –
+// černé/tmavé = razítko, modré = podpis. Vrací { stamp, sign } (sign null, když modrá chybí).
+export async function inkFromImage(file) {
+  const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(file); });
+  const scale = Math.min(1, 1100 / img.width);
+  const W = Math.round(img.width * scale), H = Math.round(img.height * scale);
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const x = c.getContext('2d');
+  x.fillStyle = '#fff'; x.fillRect(0, 0, W, H);
+  x.drawImage(img, 0, 0, W, H);
+  const src = x.getImageData(0, 0, W, H).data;
+  const layers = { stamp: new ImageData(W, H), sign: new ImageData(W, H) };
+  const rows = { stamp: new Uint32Array(H), sign: new Uint32Array(H) };
+  const cols = { stamp: new Uint32Array(W), sign: new Uint32Array(W) };
+  for (let i = 0; i < src.length; i += 4) {
+    const r = src[i], g = src[i + 1], b = src[i + 2];
+    const light = (r + g + b) / 3;
+    const ink = Math.min(255, Math.max(0, (225 - light) * 2.4));
+    if (ink < 8) continue;
+    // modrost vůči sytosti: i světlý modrý tah je modrý, šedý okraj černé ne
+    const blueness = (b - Math.max(r, g * 0.85)) / Math.max(1, 255 - light);
+    if (blueness > 0.1 && blueness <= 0.22) continue; // nejasný přechod – raději vynechat
+    const kind = blueness > 0.22 && b - r > 10 ? 'sign' : 'stamp';
+    const L = layers[kind].data;
+    L[i] = r; L[i + 1] = g; L[i + 2] = b;
+    L[i + 3] = kind === 'sign' ? Math.min(255, Math.max(ink, (b - r) * 4)) : ink;
+    if (L[i + 3] > 140) { const px = (i / 4) % W, py = (i / 4 - px) / W; rows[kind][py]++; cols[kind][px]++; }
+  }
+  // ořez podle souvislé hmoty – osamělé tečky a zbytky na okraji se nepočítají
+  const span = (arr, min) => { let a0 = 0, a1 = arr.length - 1; while (a0 < arr.length && arr[a0] < min) a0++; while (a1 > a0 && arr[a1] < min) a1--; return [a0, a1]; };
+  const crop = (kind) => {
+    const total = rows[kind].reduce((x, y) => x + y, 0);
+    if (total < 400) return null;
+    const rmax = Math.max(...rows[kind]), cmax = Math.max(...cols[kind]);
+    const k = kind === 'stamp' ? 0.04 : 0.01; // u razítka odfiltrovat i zbytky tahu podpisu
+    const [y0, y1] = span(rows[kind], Math.max(3, rmax * k)), [x0, x1] = span(cols[kind], Math.max(3, cmax * k));
+    if (x1 <= x0 || y1 <= y0) return null;
+    const t = document.createElement('canvas'); t.width = W; t.height = H;
+    t.getContext('2d').putImageData(layers[kind], 0, 0);
+    const pad = 6, o = document.createElement('canvas');
+    o.width = x1 - x0 + pad * 2; o.height = y1 - y0 + pad * 2;
+    o.getContext('2d').drawImage(t, x0 - pad, y0 - pad, o.width, o.height, 0, 0, o.width, o.height);
+    return o.toDataURL('image/png');
+  };
+  // obojí dohromady přesně jak je na obrázku (podpis přes razítko)
+  const both = (() => {
+    if (!crop('stamp') || !crop('sign')) return null;
+    const L = new ImageData(W, H), a = layers.stamp.data, b2 = layers.sign.data;
+    const rb = new Uint32Array(H), cb = new Uint32Array(W);
+    for (let i = 0; i < L.data.length; i += 4) {
+      const pick = b2[i + 3] > a[i + 3] ? b2 : a;
+      L.data[i] = pick[i]; L.data[i + 1] = pick[i + 1]; L.data[i + 2] = pick[i + 2]; L.data[i + 3] = pick[i + 3];
+    }
+    for (const k of ['stamp', 'sign']) { rows[k].forEach((v, i) => { rb[i] += v; }); cols[k].forEach((v, i) => { cb[i] += v; }); }
+    const [y0, y1] = span(rb, 3), [x0, x1] = span(cb, 3);
+    const t = document.createElement('canvas'); t.width = W; t.height = H;
+    t.getContext('2d').putImageData(L, 0, 0);
+    const pad = 6, o = document.createElement('canvas');
+    o.width = x1 - x0 + pad * 2; o.height = y1 - y0 + pad * 2;
+    o.getContext('2d').drawImage(t, x0 - pad, y0 - pad, o.width, o.height, 0, 0, o.width, o.height);
+    return o.toDataURL('image/png');
+  })();
+  return { stamp: crop('stamp'), sign: crop('sign'), both };
+}
