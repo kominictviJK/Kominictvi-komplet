@@ -1,6 +1,7 @@
 // Karta zákazníka – kontakty, poznámka, objekty a komíny s lhůtami, sousedé, historie
 import { all, byIndex } from '../db.js';
 import { draftsPanel, wireDrafts } from '../docactions.js';
+import { rememberCustomer } from '../search.js';
 import { getCustomer, saveCustomer, archiveCustomer, deleteCustomer, displayName, neighbours, salutation, TYPES, DELIVERY } from '../customers.js';
 import { dueState, nextCheck, DUE_TAG, FUEL_LABEL } from '../lhuty.js';
 import { html, icon, fmtPhone, fmtDate, parseIso, toast, modal } from '../ui.js';
@@ -9,6 +10,7 @@ export async function render(el, { args, go }) {
   const c = await getCustomer(args[0]);
   if (!c) { el.innerHTML = String(html`<div class="card empty">Zákazník nenalezen. <a href="#zakaznici">Zpět na zákazníky</a></div>`); return; }
   const [everyone, docs] = await Promise.all([all('customers'), byIndex('documents', 'customerId', c.id)]);
+  rememberCustomer(c.id);
   const today = new Date();
   const drafts = docs.filter((d) => d.status === 'draft');
   const dNames = new Map([[c.id, displayName(c)]]);

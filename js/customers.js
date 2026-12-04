@@ -24,7 +24,7 @@ export function searchText(c, docs = []) {
   const parts = [displayName(c), c.email, c.ico, c.note, c.source, ...(c.tags || []), ...(c.phones || []), ...(c.phones || []).map(digits)];
   for (const o of c.objects || []) {
     const a = o.address || {};
-    parts.push(a.street, a.city, a.zip, a.district);
+    parts.push(a.street, a.city, a.zip, a.district, o.part);
     for (const k of o.chimneys || []) {
       parts.push(FUEL_LABEL[k.fuel], k.label);
       for (const ap of k.appliances || []) parts.push(ap.kind, ap.brand);

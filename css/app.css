@@ -52,12 +52,12 @@ h3 { font-size: 18px; }
 }
 #nav .logo { display: flex; justify-content: center; padding: 2px 0 10px; }
 #nav .logo img { width: 54px; height: auto; display: block; }
-#nav a {
+#nav a, #nav .nav-btn {
   display: flex; flex-direction: column; align-items: center; gap: 4px;
   padding: 9px 2px; border-radius: 14px; text-decoration: none; color: #CFC3B2;
   font-size: 12px; font-weight: 600; position: relative;
 }
-#nav a svg { width: 26px; height: 26px; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+#nav a svg, #nav .nav-btn svg { width: 26px; height: 26px; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 #nav a.on { background: #3A322B; color: #FFFFFF; }
 #nav a.on::before { content: ''; position: absolute; left: -8px; top: 12px; bottom: 12px; width: 4px; border-radius: 0 4px 4px 0; background: var(--gold); }
 #nav .spacer { flex-grow: 1; }
@@ -470,3 +470,16 @@ label.chip input { accent-color: var(--bronze); }
 .draft-row { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); }
 .draft-row:first-of-type { border-top: 0; }
 .draft-row .main { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+#nav .nav-btn { border: 0; background: transparent; font-family: inherit; cursor: pointer; width: 100%; }
+/* hledání odkudkoli */
+.search-modal .gs-res { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; max-height: 60vh; overflow-y: auto; }
+.search-modal .gs-res .row { text-decoration: none; color: inherit; }
+/* poznámky pro úpravy */
+.note-thumbs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.note-thumbs span { position: relative; }
+.note-thumbs img { width: 110px; height: 80px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); display: block; }
+.note-thumbs button { position: absolute; top: -8px; right: -8px; width: 26px; height: 26px; border-radius: 50%; border: 0; background: var(--ink); color: #fff; font-size: 13px; }
+.note-card { margin-bottom: 10px; }
+.note-card.done { opacity: .55; }
+/* nápověda v poptávce */
+.dup-hint { border: 2px solid var(--bronze-2); border-radius: var(--radius); padding: 10px 12px; margin: 8px 0; background: #FFF8EA; }

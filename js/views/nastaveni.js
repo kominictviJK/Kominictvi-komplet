@@ -25,6 +25,7 @@ const SECTIONS = [
   { id: 'lhuty', label: 'Lhůty a plánování', sub: (s) => `${s.lhuty.tuhaMesice} / ${s.lhuty.kondenzacniMesice} měsíců · oslovit ${s.lhuty.oslovitMesicePredem} měs. předem` },
   { id: 'finance', label: 'Finance', sub: (s) => `paušál ${s.finance.pausalPasmo}. pásmo · upomínky ${s.finance.upominkaDny.join(' a +')} dní` },
   { id: 'propojeni', label: 'Propojení', sub: (s) => `Mapy.cz ${s.propojeni?.mapyKey ? '✓' : '–'} · Google ${s.propojeni?.googleUrl ? '✓' : '–'} · AI ${s.propojeni?.aiKey ? '✓' : '–'} · banka ${s.propojeni?.fioToken ? '✓' : 'výpis'}`, warn: (s) => !s.propojeni?.mapyKey || !s.propojeni?.googleUrl || !s.propojeni?.aiKey },
+  { id: 'napady', label: 'Poznámky pro úpravy', sub: () => 'co tě v praxi zarazilo · poslat Claudovi' },
   { id: 'data', label: 'Data a bezpečnost', sub: (s) => (s.rezim.zkusebni ? 'zkušební režim · koš · zálohy' : 'koš · zálohy · Face ID'), ok: () => true },
 ];
 
@@ -94,6 +95,7 @@ export async function render(el, { args, go }) {
   else if (current.id === 'katalog') renderCatalog(box, s);
   else if (current.id === 'propojeni') await renderConnections(box, s);
   else if (current.id === 'data') await renderData(box, s, () => render(el, { args, go }));
+  else if (current.id === 'napady') await renderNotes(box, () => render(el, { args, go }));
   else box.innerHTML = String(html`<div class="page-head"><h2>${current.label}</h2></div><div class="card soon" style="min-height:240px"><span class="stage">Etapa ${current.stage}</span><p>Tahle sekce se doplní v etapě ${current.stage}.</p></div>`);
 }
 
@@ -594,4 +596,31 @@ async function runSync() {
   const mails = await scanGmail();
   await put('settings', { key: 'sync:last', value: new Date().toISOString() });
   return `Kalendář: ${cal?.pushed ?? 0} záznamů zapsáno · Gmail: ${mails} ${mails === 1 ? 'nová položka' : mails >= 2 && mails <= 4 ? 'nové položky' : 'nových položek'} ke kontrole.`;
+}
+
+async function renderNotes(box, rerender) {
+  const { listNotes, shareNotes, markNote, deleteNote, openNoteForm } = await import('../notes.js');
+  const notes = await listNotes();
+  const open = notes.filter((n) => !n.done);
+  box.innerHTML = String(html`
+    <div class="page-head"><h2>Poznámky pro úpravy</h2><span class="grow"></span>
+      <button class="btn" data-act="new">+ Nová poznámka</button>
+      <button class="btn primary" data-act="share" ${open.length ? '' : 'disabled'}>Poslat Claudovi (${open.length})</button></div>
+    <p class="sub" style="margin:-6px 0 12px">Poznámku zapíšeš kdykoli tlačítkem <b>Poznámka</b> v levém menu. „Poslat Claudovi“ otevře Sdílet – vyber aplikaci Claude a pošli to do našeho chatu. Pak poznámky označ jako vyřízené.</p>
+    ${notes.length ? notes.map((n) => html`
+      <div class="card note-card ${n.done ? 'done' : ''}">
+        <div class="card-title"><span class="sub">${fmtDate(new Date(n.createdAt))} · ${n.screen} · verze ${n.version}</span>
+          <span style="display:flex;gap:6px"><button class="btn small" data-done="${n.id}">${n.done ? 'Vrátit' : '✓ Vyřízeno'}</button><button class="btn small danger" data-del="${n.id}">Smazat</button></span></div>
+        ${n.text ? html`<p style="margin:4px 0;white-space:pre-wrap">${n.text}</p>` : ''}
+        ${n.photos?.length ? html`<div class="note-thumbs">${n.photos.map((p) => html`<span><img src="${p}" alt="Snímek"></span>`)}</div>` : ''}
+      </div>`) : html`<div class="card empty">Zatím žádné poznámky.</div>`}`);
+  box.querySelector('[data-act="new"]').addEventListener('click', () => openNoteForm());
+  box.querySelector('[data-act="share"]').addEventListener('click', async () => {
+    if (await shareNotes(notes) && await modal({ title: 'Označit jako vyřízené?', body: '<p>Poslal jsi poznámky? Označím je jako vyřízené, ať se příště neposílají znovu.</p>', actions: [{ label: 'Ne', value: false }, { label: 'Ano, vyřízeno', value: true, kind: 'primary' }] })) {
+      for (const n of open) await markNote(n, true);
+      rerender();
+    }
+  });
+  box.querySelectorAll('[data-done]').forEach((b) => b.addEventListener('click', async () => { const n = notes.find((x) => x.id === b.dataset.done); await markNote(n, !n.done); rerender(); }));
+  box.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => { await deleteNote(b.dataset.del); rerender(); }));
 }

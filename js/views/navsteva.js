@@ -113,10 +113,16 @@ function draw(ctx) {
       <span class="sub">${obj.address.street}${obj.part ? ` – ${obj.part}` : ''}, ${obj.address.city} · ${KINDS[d.kind]}${d.no ? ` · č. ${d.no}` : ''}</span>
       ${d.trial ? html`<span class="tag warn">zkušební</span>` : ''}
       ${d.editing ? html`<span class="tag warn">úprava vydané zprávy – po dokončení nové PDF</span>` : ''}
+      ${d.status === 'draft' ? html`<span class="grow"></span><button class="btn" data-act="save-leave">Uložit a odejít</button>` : ''}
     </div>
     <div class="stepper">${steps.map(([k, l], i) => html`<span class="${i < idx ? 'done' : i === idx ? 'on' : ''}">${i < idx ? '✓ ' : `${i + 1} `}${l}</span>`)}</div>
     <div id="step"></div>
   `);
+  el.querySelector('[data-act="save-leave"]')?.addEventListener('click', async () => {
+    await saveDraft(ctx.d);
+    toast('Uloženo – zprávu najdeš v Dnes nahoře (Rozpracované)');
+    ctx.go('dnes');
+  });
   const box = el.querySelector('#step');
   ({ formular: d.kind === 'protokol' ? stepProtocol : stepForm, platba: stepPayment, podpis: stepSign, hotovo: stepDone })[d.step](box, ctx);
 }

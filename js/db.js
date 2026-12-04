@@ -1,6 +1,6 @@
 // Databáze v iPadu (IndexedDB). Všechna data aplikace žijí tady a fungují offline.
 const DB_NAME = 'kominictvi';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 // Úložiště (tabulky) a jejich indexy
 export const STORES = {
@@ -16,6 +16,7 @@ export const STORES = {
   inquiries: { keyPath: 'id', indexes: ['stage'] }, // poptávky
   trash: { keyPath: 'id', indexes: ['deletedAt'] }, // koš (30 dní)
   queue: { keyPath: 'id', indexes: ['createdAt'] }, // fronta úkolů čekajících na internet
+  notes: { keyPath: 'id', indexes: ['createdAt'] }, // poznámky pro úpravy aplikace (nápady z praxe)
 };
 
 let dbPromise = null;

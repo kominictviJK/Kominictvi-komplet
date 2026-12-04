@@ -1,6 +1,6 @@
 // Poptávky – trychtýř: ① Oslovit → ② Čeká na odpověď → ③ Poptávky a výjezdy
 import { all, get, put, del } from '../db.js';
-import { displayName, matches, listCustomers, saveCustomer, emptyCustomer, norm } from '../customers.js';
+import { displayName, matches, listCustomers, saveCustomer, emptyCustomer, norm, findDuplicates } from '../customers.js';
 import { hasAi, readInquiry } from '../ai.js';
 import { pending } from '../sync.js';
 import { photoData } from './finance.js';
@@ -280,6 +280,12 @@ async function newInquiry(done, go, preset = {}) {
   const finished = new Promise((r) => { resolveDone = r; });
   const root = document.getElementById('modal-root');
   const nc = st.newCustomer;
+  // zákazník z poptávky (AI, zpráva) – nemáme ho už? telefon, e-mail, jméno v obci nebo stejná adresa
+  const likely = nc ? (() => {
+    const cand = { firstName: nc.firstName || '', lastName: nc.lastName || '', type: 'osoba', phones: [nc.phone || ''], email: nc.email || '', objects: [{ address: { street: nc.street || '', city: nc.city || '' } }] };
+    const byAddr = nc.street && nc.city ? customers.filter((c) => c.objects.some((o) => norm(o.address.street) === norm(nc.street) && norm(o.address.city) === norm(nc.city))) : [];
+    return [...new Set([...findDuplicates(cand, customers), ...byAddr])].slice(0, 3);
+  })() : [];
   const draw = () => {
     const found = st.q.length >= 2 ? customers.filter((c) => matches(c, st.q)).slice(0, 6) : [];
     root.innerHTML = String(html`<div class="modal-back"><div class="modal wide" role="dialog" aria-modal="true" aria-label="Nová poptávka">
@@ -288,7 +294,8 @@ async function newInquiry(done, go, preset = {}) {
         ${st.customer.objects.length > 1 ? html`<div class="chips">${st.customer.objects.map((o) => html`<button class="chip ${st.objectId === o.id ? 'on' : ''}" data-obj="${o.id}">${o.address.street}</button>`)}</div>` : ''}`
       : html`<label class="search">${icon('search')}<input id="nq-q" value="${st.q}" placeholder="Hledej zákazníka – jméno, obec, telefon…" autocomplete="off"></label>
         ${found.map((c) => html`<button class="row pick" data-pick="${c.id}"><span class="main"><span class="title">${displayName(c)}</span><span class="meta">${c.objects[0]?.address.street}, ${c.objects[0]?.address.city}</span></span></button>`)}
-        ${nc ? html`<button class="btn primary" data-create>+ Založit zákazníka: ${[nc.firstName, nc.lastName].filter(Boolean).join(' ')}${nc.street || nc.city ? `, ${[nc.street, nc.city].filter(Boolean).join(', ')}` : ''}${nc.phone ? `, ${fmtPhone(nc.phone)}` : ''}</button>` : ''}
+        ${likely.length && !st.q ? html`<div class="dup-hint"><b>Asi už ho máš:</b>${likely.map((c) => html`<button class="row pick" data-pick="${c.id}"><span class="main"><span class="title">${displayName(c)}</span><span class="meta">${c.objects[0]?.address.street}, ${c.objects[0]?.address.city}${c.phones?.[0] ? ` · ${fmtPhone(c.phones[0])}` : ''}</span></span><span class="btn small primary">Použít</span></button>`)}</div>` : ''}
+        ${nc ? html`<button class="btn ${likely.length ? 'soft' : 'primary'}" data-create>+ Založit zákazníka: ${[nc.firstName, nc.lastName].filter(Boolean).join(' ')}${nc.street || nc.city ? `, ${[nc.street, nc.city].filter(Boolean).join(', ')}` : ''}${nc.phone ? `, ${fmtPhone(nc.phone)}` : ''}</button>` : ''}
         <a class="btn soft" href="#zakaznik-novy" data-newc>+ Nový zákazník (formulář)</a>`}
       ${st.original ? html`<details class="sub"><summary>Původní zpráva</summary><p style="white-space:pre-wrap">${st.original.slice(0, 1500)}</p></details>` : ''}
       <div class="field"><span>Co chce</span><div class="chips">${Object.entries(KIND_LABEL).map(([k, l]) => html`<button class="chip ${st.kind === k ? 'on' : ''}" data-k="${k}">${l}</button>`)}</div></div>
@@ -318,6 +325,11 @@ async function newInquiry(done, go, preset = {}) {
     });
     root.querySelector('[data-cancel]').addEventListener('click', () => { root.innerHTML = ''; resolveDone(false); });
     root.querySelector('[data-save]').addEventListener('click', async () => {
+      const busy = await openWork(st.customer.id);
+      if (busy.length) {
+        const ok = await modal({ title: 'Tenhle zákazník už něco má', body: String(html`<p><b>${displayName(st.customer)}</b>:</p><ul>${busy.map((x) => html`<li>${x}</li>`)}</ul><p>Opravdu založit další poptávku?</p>`), actions: [{ label: 'Zpět', value: false }, { label: 'Přesto uložit', value: true, kind: 'primary' }] });
+        if (!ok) { draw(); return; }
+      }
       await createInquiry({ customerId: st.customer.id, objectId: st.objectId, kind: st.kind, prefer: st.prefer, note: st.note, desiredDate: st.desiredDate, stage: 'open' });
       root.innerHTML = '';
       toast('Poptávka uložena');
@@ -328,4 +340,15 @@ async function newInquiry(done, go, preset = {}) {
   };
   draw();
   return finished;
+}
+
+// Co už zákazník rozjeté má: otevřená poptávka, domluvený termín, rozpracovaná zpráva
+async function openWork(customerId) {
+  const [inqs, aps, docs] = await Promise.all([all('inquiries'), all('appointments'), all('documents')]);
+  const today = isoDate();
+  const out = [];
+  for (const q of inqs) if (q.customerId === customerId && !['done', 'lost'].includes(q.stage)) out.push(`otevřená poptávka (${KIND_LABEL[q.kind] || q.kind})`);
+  for (const a of aps) if (a.customerId === customerId && a.status === 'planned' && a.date >= today) out.push(`domluvený termín ${fmtDayLong(parseIso(a.date))}`);
+  for (const d of docs) if (d.customerId === customerId && d.status === 'draft') out.push('rozpracovaná zpráva – pokračuj v ní (Dnes nahoře)');
+  return out;
 }

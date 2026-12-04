@@ -50,13 +50,26 @@ function parseRoute() {
 
 export function go(path) { location.hash = '#' + path.replace(/\//g, '-'); }
 
+let navWired = false;
+function wireNav() {
+  if (navWired) return; navWired = true;
+  document.getElementById('nav').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-nav]');
+    if (!b) return;
+    if (b.dataset.nav === 'search') (await import('./search.js')).openSearch();
+    if (b.dataset.nav === 'note') (await import('./notes.js')).openNoteForm();
+  });
+}
 function renderNav(activeId) {
+  wireNav();
   const s = settings();
   const item = (m) => html`<a href="#${m.id}" class="${m.id === activeId ? 'on' : ''}" aria-current="${m.id === activeId ? 'page' : 'false'}">${icon(m.icon)}<span>${m.label}</span></a>`;
   document.getElementById('nav').innerHTML = String(html`
     <div class="logo"><img src="icons/logo.png" alt="Kominictví Klimesch"></div>
+    <button type="button" class="nav-btn" data-nav="search">${icon('search')}<span>Hledat</span></button>
     ${MENU.map(item)}
     <div class="spacer"></div>
+    <button type="button" class="nav-btn" data-nav="note">${icon('idea')}<span>Poznámka</span></button>
     ${s.rezim.zkusebni ? html`<div class="trial">ZKUŠEBNÍ<br>REŽIM</div>` : ''}
     ${item(SETTINGS_ITEM)}
   `);
