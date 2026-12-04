@@ -6,6 +6,7 @@ import { displayName } from '../customers.js';
 import { FUEL_LABEL } from '../lhuty.js';
 import { KIND_LABEL, BLOCKS, backToInquiries, moveAppointment, reorder, tomorrow, addDays } from '../planning.js';
 import { enableDrag } from '../dragsort.js';
+import { openDrafts, draftNames, draftsPanel, wireDrafts } from '../docactions.js';
 import { pickTermin } from '../termin.js';
 import { smsQueue } from '../smsqueue.js';
 import { fill, dayPhrase, blockPhrase } from '../texts.js';
@@ -46,6 +47,8 @@ export async function render(el, { go } = {}) {
   const today = new Date();
   const tIso = isoDate(today);
   const visits = await load(today);
+  const drafts = await openDrafts();
+  const dNames = await draftNames(drafts);
   const active = visits.filter((v) => v.status !== 'missed');
   const s = settings();
   const planned = visits.filter((v) => v.status === 'planned');
@@ -81,6 +84,7 @@ export async function render(el, { go } = {}) {
       ${url && planned.length ? html`<a class="btn primary" href="${url}" target="_blank" rel="noopener">${icon('route')} Trasa dne v Mapy.cz</a>` : ''}
     </div>
 
+    ${draftsPanel(drafts, dNames, { note: 'nedokončené – pokračuj, nebo zahoď' })}
     <div class="today-banner">
       ${dayOver ? html`
         <div class="card dark">
@@ -139,6 +143,7 @@ export async function render(el, { go } = {}) {
   `);
 
   const rerender = () => render(el, { go });
+  wireDrafts(el, drafts, dNames, rerender);
   fillExtras(el, { visits: active, home: (await homePosition()) || s.lhuty.domovGps }).catch(() => {});
   el.querySelectorAll('[data-start]').forEach((b) => b.addEventListener('click', () => go(`navsteva/zacit/${b.dataset.start}`)));
   el.querySelectorAll('[data-doc]').forEach((b) => b.addEventListener('click', () => go(`navsteva/${b.dataset.doc}`)));

@@ -1,5 +1,6 @@
 // Karta zákazníka – kontakty, poznámka, objekty a komíny s lhůtami, sousedé, historie
 import { all, byIndex } from '../db.js';
+import { draftsPanel, wireDrafts } from '../docactions.js';
 import { getCustomer, saveCustomer, archiveCustomer, deleteCustomer, displayName, neighbours, salutation, TYPES, DELIVERY } from '../customers.js';
 import { dueState, nextCheck, DUE_TAG, FUEL_LABEL } from '../lhuty.js';
 import { html, icon, fmtPhone, fmtDate, parseIso, toast, modal } from '../ui.js';
@@ -9,6 +10,8 @@ export async function render(el, { args, go }) {
   if (!c) { el.innerHTML = String(html`<div class="card empty">Zákazník nenalezen. <a href="#zakaznici">Zpět na zákazníky</a></div>`); return; }
   const [everyone, docs] = await Promise.all([all('customers'), byIndex('documents', 'customerId', c.id)]);
   const today = new Date();
+  const drafts = docs.filter((d) => d.status === 'draft');
+  const dNames = new Map([[c.id, displayName(c)]]);
 
   el.innerHTML = String(html`
     <div class="page-head">
@@ -22,6 +25,7 @@ export async function render(el, { args, go }) {
       <a class="btn" href="#zakaznik-upravit-${c.id}">Upravit</a>
       <button class="btn primary" data-act="visit">${icon('plus')} Nová návštěva</button>
     </div>
+    ${draftsPanel(drafts, dNames, { title: 'Rozpracovaná zpráva', note: 'nedokončená – pokračuj v ní místo zakládání nové' })}
 
     <div class="grid c2" style="align-items:start">
       <div class="card">
@@ -60,6 +64,7 @@ export async function render(el, { args, go }) {
     </div>
   `);
 
+  wireDrafts(el, drafts, dNames, () => render(el, { args, go }));
   const note = el.querySelector('#note');
   note.addEventListener('change', async () => { c.note = note.value.trim(); await saveCustomer(c); toast('Poznámka uložena'); });
   el.querySelectorAll('[data-phview]').forEach((img) => img.addEventListener('click', () => modal({ title: img.alt, body: `<img src="${img.src}" alt="" style="width:100%;max-height:70vh;object-fit:contain;border-radius:8px">` })));

@@ -19,6 +19,7 @@ import {
 import { buildVisitPdf } from '../pdf.js';
 import { spdString, qrSvg, paymentTotal, METHODS, METHOD_LABEL } from '../payment.js';
 import { signSheet } from '../signature.js';
+import { openDrafts, draftsPanel, wireDrafts, reopenDoc } from '../docactions.js';
 import { shareDocument } from '../share.js';
 import { html, raw, icon, toast, modal, fmtMoney, fmtDate, parseIso } from '../ui.js';
 import { uid } from '../db.js';
@@ -68,6 +69,8 @@ async function chooseTemplate(el, args, go) {
   const c = await get('customers', customerId);
   const obj = c.objects.find((o) => o.id === objectId) || c.objects[0];
   const last = await lastFinalDocument(c.id, obj.id);
+  const drafts = await openDrafts(c.id);
+  const dNames = new Map([[c.id, displayName(c)]]);
   const tile = (kind, title, sub, extra = '') => html`
     <button class="template ${extra}" data-kind="${kind}">
       <b>${title}</b><span>${sub}</span>
@@ -78,7 +81,8 @@ async function chooseTemplate(el, args, go) {
       <h1>${displayName(c)}</h1>
       <span class="sub">${obj.address.street}${obj.part ? ` – ${obj.part}` : ''}, ${obj.address.city}</span>
     </div>
-    <h2 style="margin-bottom:12px">Co budeš vyplňovat?</h2>
+    ${draftsPanel(drafts, dNames, { title: 'Pozor – už tu máš rozpracovanou zprávu', note: 'pokračuj v ní, ať nevznikne druhá' })}
+    <h2 style="margin-bottom:12px">${drafts.length ? 'Nebo založit novou:' : 'Co budeš vyplňovat?'}</h2>
     <div class="grid c3">
       ${last ? tile('same', 'Beze změn jako loni', `Převezme celou zprávu ${last.no}. Zkontroluješ jen závěr a cenu.`, 'accent') : ''}
       ${tile('zprava', 'Zpráva o kontrole a čištění', last ? 'Předvyplní se technický popis z minulé zprávy' : `${obj.chimneys.length} ${obj.chimneys.length === 1 ? 'komín' : 'komíny'} z karty zákazníka`)}
@@ -86,6 +90,7 @@ async function chooseTemplate(el, args, go) {
       ${tile('protokol', 'Protokol k revizi', 'Podklad pro revizní techničku – údaje se uloží do karty')}
     </div>
   `);
+  wireDrafts(el, drafts, dNames, () => chooseTemplate(el, args, go));
   el.querySelectorAll('[data-kind]').forEach((b) => b.addEventListener('click', async () => {
     const k = b.dataset.kind;
     const d = await createDraft({ customerId: c.id, objectId: obj.id, appointmentId: appointment?.id, kind: k === 'same' ? 'zprava' : k, sameAsLast: k === 'same' });
@@ -107,6 +112,7 @@ function draw(ctx) {
       <h1>${displayName(customer)}</h1>
       <span class="sub">${obj.address.street}${obj.part ? ` – ${obj.part}` : ''}, ${obj.address.city} · ${KINDS[d.kind]}${d.no ? ` · č. ${d.no}` : ''}</span>
       ${d.trial ? html`<span class="tag warn">zkušební</span>` : ''}
+      ${d.editing ? html`<span class="tag warn">úprava vydané zprávy – po dokončení nové PDF</span>` : ''}
     </div>
     <div class="stepper">${steps.map(([k, l], i) => html`<span class="${i < idx ? 'done' : i === idx ? 'on' : ''}">${i < idx ? '✓ ' : `${i + 1} `}${l}</span>`)}</div>
     <div id="step"></div>
@@ -677,7 +683,7 @@ function stepDone(box, ctx) {
     </div>
     <div id="preview"></div>
     <div style="display:flex;justify-content:space-between;margin-top:14px">
-      <a class="btn" href="#karta-${customer.id}">Karta zákazníka</a>
+      <span style="display:flex;gap:8px"><a class="btn" href="#karta-${customer.id}">Karta zákazníka</a><button class="btn" data-act="edit">Upravit ${{ doklad: 'doklad', protokol: 'protokol' }[d.kind] || 'zprávu'}</button></span>
       <a class="btn dark" href="#dnes">Zpět na Dnes ›</a>
     </div>
   `);
@@ -685,6 +691,9 @@ function stepDone(box, ctx) {
     const ok = await shareDocument(d, customer, b.dataset.share);
     if (ok) { d.sent = [...(d.sent || []), { how: b.dataset.share, at: new Date().toISOString() }]; await saveDraft(d); }
   }));
+  box.querySelector('[data-act="edit"]').addEventListener('click', async () => {
+    if (await reopenDoc(d)) { ctx.d = await get('documents', d.id); draw(ctx); }
+  });
   box.querySelector('[data-act="preview"]').addEventListener('click', () => {
     openPdfViewer(d.pdf, `${{ doklad: 'Doklad', protokol: 'Protokol' }[d.kind] || 'Zpráva'} č. ${d.no}`);
   });

@@ -174,7 +174,9 @@ export async function finalize(draft, pdfBuilder) {
   const s = settings();
   const date = new Date();
   const num = draft.no ? { no: draft.no, vs: draft.vs } : await nextVisitNumber(date, !!draft.trial);
-  const doc = { ...draft, status: 'final', no: num.no, vs: num.vs, date: isoDate(date), finalizedAt: date.toISOString() };
+  // úprava už vydané zprávy: stejné číslo i datum provedení, záloha původní verze se zahodí
+  const doc = { ...draft, status: 'final', no: num.no, vs: num.vs, date: draft.editing ? draft.date : isoDate(date), finalizedAt: date.toISOString() };
+  if (draft.editing) { doc.editedAt = date.toISOString(); delete doc.editing; delete doc.editOrig; }
   doc.payment.paid = ['hotove', 'qr', 'namiste'].includes(doc.payment.method) ? (doc.payment.method === 'hotove' || doc.payment.paid) : false;
   const customer = await get('customers', doc.customerId);
   doc.customerName = displayName(customer);
