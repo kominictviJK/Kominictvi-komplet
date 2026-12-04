@@ -121,6 +121,13 @@ export async function moveToTrash(store, key, label) {
 export async function restoreFromTrash(id) {
   const t = await get('trash', id);
   if (!t) return;
+  if (t.store === 'documents' && t.item.no) {
+    // číslo smazané zprávy mezitím mohla dostat jiná zpráva → obnovit nejde
+    const clash = (await all('documents')).find((x) => x.no === t.item.no && !!x.trial === !!t.item.trial && x.status === 'final');
+    if (clash) throw new Error(`Číslo ${t.item.no} už má jiná zpráva`);
+    const m = t.item.no.match(/^(\d+)\/(\d+)\/(\d+)$/);
+    if (m) await update('counters', `${t.item.trial ? 'trial:' : ''}visit:${m[3]}-${m[2].padStart(2, '0')}`, (cur) => ({ ...(cur || {}), key: `${t.item.trial ? 'trial:' : ''}visit:${m[3]}-${m[2].padStart(2, '0')}`, last: Math.max(cur?.last || 0, Number(m[1])) }));
+  }
   await put(t.store, t.item);
   await del('trash', id);
 }

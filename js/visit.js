@@ -31,10 +31,10 @@ export const DETAIL_DEFAULTS = {
   fuelTypes: [], termination: '', damper: [], pressure: '', moisture: '', operation: '',
 };
 export const DETAIL_KEYS = Object.keys(DETAIL_DEFAULTS);
-const SITE_KEYS = ['objType', 'pp', 'np', 'roof', 'owner', 'place'];
+const SITE_KEYS = ['objType', 'pp', 'np', 'roof', 'owner', 'place', 'part'];
 export function siteFrom(obj, prev) {
   const guess = { RD: 'rodinný dům', BD: 'bytový dům' }[obj.type] || '';
-  const site = { objType: obj.objType || guess, pp: obj.pp ?? '', np: obj.np ?? '', roof: obj.roof || '', owner: obj.owner || '', place: obj.place || '', hidden: true, notes: [], noteText: '' };
+  const site = { objType: obj.objType || guess, pp: obj.pp ?? '', np: obj.np ?? '', roof: obj.roof || '', owner: obj.owner || '', place: obj.place || '', part: obj.part || '', hidden: true, notes: [], noteText: '' };
   if (prev) for (const k of SITE_KEYS) if (!site[k] && prev[k]) site[k] = prev[k];
   return site;
 }

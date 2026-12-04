@@ -1,5 +1,5 @@
 // Historie – archiv všech dokumentů, kontrola číselné řady, storno a oprava, export
-import { all, put, get } from '../db.js';
+import { all, put, get, update, moveToTrash } from '../db.js';
 import { displayName, norm } from '../customers.js';
 import { paymentTotal, METHOD_LABEL as METHODS } from '../payment.js';
 import { createDraft, saveDraft, visitDurations } from '../visit.js';
@@ -78,9 +78,10 @@ export async function render(el, { go }) {
     const act = await modal({
       title: `${KIND[d.kind]} ${d.no}`,
       body: String(html`<p>${displayName(cust.get(d.customerId) || {})} · ${fmtDate(parseIso(d.date))} · ${fmtMoney(paymentTotal(d.payment.items))} · ${METHODS[d.payment.method]}</p>${d.storno ? html`<p class="sub">Stornováno: ${d.storno.reason}</p>` : ''}`),
-      actions: [{ label: 'Otevřít a odeslat', value: 'open', kind: 'primary' }, ...(d.storno ? [] : [{ label: 'Opravit (storno + nový)', value: 'fix' }, { label: 'Stornovat', value: 'storno', kind: 'danger' }]), { label: 'Zavřít', value: null }],
+      actions: [{ label: 'Otevřít a odeslat', value: 'open', kind: 'primary' }, ...(d.storno ? [] : [{ label: 'Opravit (storno + nový)', value: 'fix' }, { label: 'Stornovat', value: 'storno', kind: 'danger' }]), { label: 'Smazat (vytvořeno omylem)', value: 'delete', kind: 'danger' }, { label: 'Zavřít', value: null }],
     });
     if (act === 'open') go(`navsteva/${d.id}`);
+    if (act === 'delete') { if (await deleteDoc(d, cust)) rerender(); return; }
     if (act === 'storno' || act === 'fix') {
       const reason = await modal({ title: act === 'fix' ? 'Důvod opravy' : 'Důvod storna', body: '<input class="input" id="st-r" placeholder="např. špatná částka">', actions: [{ label: 'Zpět', value: null }, { label: 'Potvrdit', kind: 'danger', value: (r) => r.querySelector('#st-r').value.trim() || 'bez udání důvodu' }] });
       if (!reason) return;
@@ -106,4 +107,50 @@ export async function render(el, { go }) {
     const file = new File(['﻿' + lines.join('\r\n')], `Kominictvi-doklady-${state.month}.csv`, { type: 'text/csv' });
     if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file], title: `Doklady ${state.month}` }); } catch { /* zrušeno */ } } else window.open(URL.createObjectURL(file), '_blank');
   });
+}
+
+// Smazání omylem vytvořené zprávy / protokolu / dokladu.
+// Poslední číslo v měsíční řadě se smaže a uvolní (dostane ho další zpráva); jinak by v řadě vznikla mezera,
+// takže se nabídne storno s důvodem „vytvořeno omylem“ (zůstane přeškrtnutá, do tržeb se nepočítá).
+async function deleteDoc(d, cust) {
+  const name = displayName(cust.get(d.customerId) || {});
+  if (d.invoiceId) {
+    await modal({ title: 'Nejde smazat', body: String(html`<p>${KIND[d.kind]} ${d.no} je na faktuře ${d.invoiceNo || ''}. Nejdřív stornuj fakturu ve Financích, pak ji můžeš smazat.</p>`) });
+    return false;
+  }
+  const m = (d.no || '').match(/^(\d+)\/(\d+)\/(\d+)$/);
+  const key = m ? `${d.trial ? 'trial:' : ''}visit:${m[3]}-${m[2].padStart(2, '0')}` : null;
+  const counter = key ? await get('counters', key) : null;
+  const isLast = !!m && counter?.last === Number(m[1]);
+  if (!isLast) {
+    const ok = await modal({
+      title: `Smazat ${KIND[d.kind].toLowerCase()} ${d.no}?`,
+      body: String(html`<p>${name} · ${fmtDate(parseIso(d.date))}</p>
+        <p>Číslo ${d.no} není poslední v řadě – po smazání by v číselné řadě vznikla mezera, a to u dokladů nejde.</p>
+        <p>Proto ji <b>stornuji s důvodem „vytvořeno omylem“</b>: v Historii zůstane přeškrtnutá, do tržeb se nepočítá a řada zůstane v pořádku.</p>`),
+      actions: [{ label: 'Zpět', value: false }, { label: 'Stornovat jako omyl', value: true, kind: 'danger' }],
+    });
+    if (!ok) return false;
+    await put('documents', { ...d, storno: { reason: 'vytvořeno omylem (duplicitní)', at: new Date().toISOString() } });
+    toast(`${d.no} stornováno jako omyl`);
+    return true;
+  }
+  const ok = await modal({
+    title: `Smazat ${KIND[d.kind].toLowerCase()} ${d.no}?`,
+    body: String(html`<p>${name} · ${fmtDate(parseIso(d.date))} · ${fmtMoney(paymentTotal(d.payment.items))}</p>
+      <p>Je to poslední číslo v řadě, takže se smaže úplně a <b>číslo ${d.no} dostane příští zpráva</b>.</p>
+      <p class="sub">Smazaná zpráva je 30 dní v koši (Nastavení → Data a bezpečnost) – dá se obnovit, dokud číslo nedostane jiná zpráva. Pokud jsi ji už zákazníkovi poslal, raději ji stornuj.</p>`),
+    actions: [{ label: 'Zpět', value: false }, { label: 'Smazat', value: true, kind: 'danger' }],
+  });
+  if (!ok) return false;
+  await moveToTrash('documents', d.id, `${KIND[d.kind]} ${d.no} – ${name}`);
+  await update('counters', key, (cur) => ({ ...cur, key, last: Math.max(0, (cur?.last || 1) - 1) }));
+  // návštěva v plánu: přepojit na jinou zprávu téhož dne, jinak vrátit k vyřízení
+  for (const ap of await all('appointments')) {
+    if (ap.documentId !== d.id) continue;
+    const other = (await all('documents')).find((x) => x.customerId === d.customerId && x.date === d.date && x.status === 'final' && !x.storno);
+    await put('appointments', other ? { ...ap, documentId: other.id } : { ...ap, documentId: null, status: 'planned' });
+  }
+  toast(`${d.no} smazána`);
+  return true;
 }

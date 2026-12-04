@@ -1,4 +1,5 @@
 // Nový zákazník / úprava zákazníka
+import { HOUSE_PARTS } from '../catalog.js';
 import { all } from '../db.js';
 import { getCustomer, saveCustomer, emptyCustomer, emptyObject, emptyChimney, findDuplicates, displayName, TYPES, DELIVERY, APPLIANCES } from '../customers.js';
 import { html, toast, modal } from '../ui.js';
@@ -89,7 +90,9 @@ function draw(el, editId, go) {
           <label class="field"><span>Obec</span><input id="f-o${oi}-city" data-bind="objects.${oi}.address.city" value="${o.address.city}"></label>
           <label class="field"><span>PSČ</span><input id="f-o${oi}-zip" data-bind="objects.${oi}.address.zip" value="${o.address.zip}" inputmode="numeric" placeholder="doplní se samo"></label>
           <label class="field" style="grid-column:span 2"><span>Okres</span><input id="f-o${oi}-district" data-bind="objects.${oi}.address.district" value="${o.address.district}" placeholder="např. Olomouc"></label>
+          <label class="field" style="grid-column:span 2"><span>Část domu <span class="sub">(jen u rozděleného domu)</span></span><input id="f-o${oi}-part" data-bind="objects.${oi}.part" value="${o.part || ''}" placeholder="např. pravá polovina domu" list="house-parts"></label>
         </div>
+        <datalist id="house-parts">${HOUSE_PARTS.map((x) => html`<option value="${x}">`)}</datalist>
         ${o.chimneys.map((k, ki) => html`
           <div class="chimney-box">
             <div class="card-title"><b>${k.label}</b>${o.chimneys.length > 1 ? html`<button type="button" class="btn small" data-del-ch="${oi}.${ki}">Odebrat komín</button>` : ''}</div>

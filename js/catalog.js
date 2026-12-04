@@ -119,3 +119,6 @@ export const CUSTOM_GROUPS = {
   body: 'Komínové těleso', bodyMaterial: 'Materiál tělesa', liner: 'Vložka', otherFlues: 'Ostatní průduchy', founded: 'Založení', termination: 'Ukončení komínu',
   air: 'Přívod vzduchu', cleanFrom: 'Čištění', access: 'Přístup', ashDoor: 'Vybírací otvor', notes: 'Poznámky na zprávu',
 };
+
+// Upřesnění části domu (dům rozdělený mezi víc majitelů)
+export const HOUSE_PARTS = ['levá polovina domu', 'pravá polovina domu', 'přední část domu', 'zadní část domu', 'horní byt', 'dolní byt'];

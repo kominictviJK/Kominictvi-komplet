@@ -93,7 +93,7 @@ function objectCard(c, o, everyone, today) {
   return html`
     <div class="card">
       <div class="card-title">
-        <span><h3 style="display:inline">${a.street || 'Bez adresy'}</h3> <span class="sub">${[a.zip, a.city].filter(Boolean).join(' ')}${a.district ? ` · okres ${a.district}` : ''}</span></span>
+        <span><h3 style="display:inline">${a.street || 'Bez adresy'}</h3>${o.part ? html` <span class="tag">${o.part}</span>` : ''} <span class="sub">${[a.zip, a.city].filter(Boolean).join(' ')}${a.district ? ` · okres ${a.district}` : ''}</span></span>
         <a class="btn small soft" href="${mapUrl}" target="_blank" rel="noopener">${icon('map')} Na mapě</a>
       </div>
       ${o.chimneys.map((k) => {

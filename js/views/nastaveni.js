@@ -311,7 +311,7 @@ async function renderData(box, s, rerender) {
     location.reload();
   });
   box.querySelectorAll('[data-restore]').forEach((b) => b.addEventListener('click', async () => {
-    await restoreFromTrash(b.dataset.restore);
+    try { await restoreFromTrash(b.dataset.restore); } catch (err) { toast(err.message); return; }
     toast('Obnoveno');
     rerender();
   }));

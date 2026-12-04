@@ -8,6 +8,7 @@ import {
   FUELS, APPLIANCE_KINDS, PLACEMENTS, FLOORS, BODY_TYPES, LINERS, FLUES, DEFECTS, RECOMMENDATIONS, CONCLUSIONS, elbowsText, label,
   OBJECT_TYPES, ROOFS as OBJ_ROOFS, BODY_MATERIALS, FOUNDED, OTHER_FLUES, PATH_TYPES, LAYERS, AIR_SUPPLY, CLEAN_FROM, ACCESS, ASH_DOOR, NOTE_CHIPS,
   FUEL_TYPES, TERMINATION, DAMPERS, PRESSURE, MOISTURE, OPERATION,
+  HOUSE_PARTS,
 } from '../catalog.js';
 import { saveSettings } from '../settings.js';
 import { chimneyBullets, accessBullets, objectLine } from '../reporttext.js';
@@ -17,7 +18,7 @@ import {
 } from '../visit.js';
 import { buildVisitPdf } from '../pdf.js';
 import { spdString, qrSvg, paymentTotal, METHODS, METHOD_LABEL } from '../payment.js';
-import { signaturePad } from '../signature.js';
+import { signSheet } from '../signature.js';
 import { shareDocument } from '../share.js';
 import { html, raw, icon, toast, modal, fmtMoney, fmtDate, parseIso } from '../ui.js';
 import { uid } from '../db.js';
@@ -75,7 +76,7 @@ async function chooseTemplate(el, args, go) {
     <div class="page-head">
       <a class="btn small" href="${appointment ? '#dnes' : `#karta-${c.id}`}">‹ Zpět</a>
       <h1>${displayName(c)}</h1>
-      <span class="sub">${obj.address.street}, ${obj.address.city}</span>
+      <span class="sub">${obj.address.street}${obj.part ? ` – ${obj.part}` : ''}, ${obj.address.city}</span>
     </div>
     <h2 style="margin-bottom:12px">Co budeš vyplňovat?</h2>
     <div class="grid c3">
@@ -104,7 +105,7 @@ function draw(ctx) {
     <div class="page-head" style="margin-bottom:10px">
       <a class="btn small" href="#dnes">‹ Dnes</a>
       <h1>${displayName(customer)}</h1>
-      <span class="sub">${obj.address.street}, ${obj.address.city} · ${KINDS[d.kind]}${d.no ? ` · č. ${d.no}` : ''}</span>
+      <span class="sub">${obj.address.street}${obj.part ? ` – ${obj.part}` : ''}, ${obj.address.city} · ${KINDS[d.kind]}${d.no ? ` · č. ${d.no}` : ''}</span>
       ${d.trial ? html`<span class="tag warn">zkušební</span>` : ''}
     </div>
     <div class="stepper">${steps.map(([k, l], i) => html`<span class="${i < idx ? 'done' : i === idx ? 'on' : ''}">${i < idx ? '✓ ' : `${i + 1} `}${l}</span>`)}</div>
@@ -172,6 +173,7 @@ function wire(box, ctx, redraw) {
     rec.onerror = () => toast('Diktování nešlo – použij mikrofon na klávesnici');
     rec.start(); b.classList.add('primary');
   }));
+  box.querySelector('[data-act="show-part"]')?.addEventListener('click', () => { d.site.__showPart = true; keep(); });
   box.querySelectorAll('[data-custom]').forEach((b) => b.addEventListener('click', async () => {
     const [path, key, isMany] = b.dataset.custom.split('|');
     const v = await modal({ title: 'Vlastní volba', body: '<label class="field"><span>Napiš volbu – příště už bude v nabídce</span><input class="input" id="cv" autocomplete="off"></label>', actions: [{ label: 'Zrušit', value: null }, { label: 'Přidat', kind: 'primary', value: (root) => root.querySelector('#cv').value.trim() }], onOpen: (root) => setTimeout(() => root.querySelector('#cv').focus(), 50) });
@@ -353,6 +355,9 @@ function siteForm(site) {
       ${frow('Typ objektu', html`<div class="chips">${one('site.objType', 'objType', OBJECT_TYPES, site.objType)}</div>`)}
       ${frow('Podlaží', html`<div class="inline"><span class="sub">podzemní</span>${counter('site.pp', site.pp || 0, 0, 3, ' PP')}<span class="sub">nadzemní</span>${counter('site.np', site.np || 0, 0, 12, ' NP')}</div>`)}
       ${frow('Střecha', html`<div class="chips">${one('site.roof', 'roof', OBJ_ROOFS, site.roof)}</div>`)}
+      ${frow('Část domu', site.part || site.__showPart ? html`<div class="chips">${HOUSE_PARTS.map((x) => chipOne('site.part', x, x, site.part))}</div>
+        <div style="margin-top:8px">${inp('site.part', site.part, { ph: 'jen když je dům rozdělený – např. pravá polovina domu' })}</div>`
+        : html`<button type="button" class="btn small soft" data-act="show-part">+ Upřesnit část domu</button> <span class="sub">jen u domu rozděleného mezi víc majitelů</span>`)}
       ${frow('Vlastník objektu', html`${inp('site.owner', site.owner, { ph: 'jen když se liší od objednatele (jméno, adresa, IČO)' })}`)}
       ${frow('U koho provedeno', html`${inp('site.place', site.place, { ph: 'jen když se liší – např. byt pí Nováková, 2. NP' })}`)}
     </div>`;
@@ -605,8 +610,8 @@ function stepSign(box, ctx) {
       </div>
       <div class="card">
         ${needsSign ? html`
-          <div class="card-title"><h3>Podpis zákazníka</h3><button class="btn small" data-act="clear">Smazat</button></div>
-          <canvas class="sigpad" id="sig" aria-label="Podpisové pole"></canvas>
+          <div class="card-title"><h3>Podpis zákazníka</h3>${d.signature ? html`<button class="btn small" data-act="clear">Smazat</button>` : ''}</div>
+          <button type="button" class="sig-tile" data-act="sign">${d.signature ? html`<img src="${d.signature}" alt="Podpis zákazníka">` : html`<span><span class="big-hint">Ťukni a podepiš</span><br>otevře se velké pole přes celou obrazovku</span>`}</button>
           <p class="sub" style="margin:6px 0 0">${displayName(customer)} podepisuje příjmový doklad (platbu ${fmtMoney(total)}).</p>`
         : html`<h3>Bez podpisu zákazníka</h3><p class="sub">Při platbě fakturou zákazník nic nepodepisuje. Na zprávě bude jen tvoje razítko a podpis.</p>`}
       </div>
@@ -616,13 +621,13 @@ function stepSign(box, ctx) {
       <button class="btn primary" data-act="finish">${icon('check')} Dokončit a vytvořit ${{ doklad: 'doklad', protokol: 'protokol' }[d.kind] || 'zprávu'}</button>
     </div>
   `);
-  let pad = null;
   if (needsSign) {
-    pad = signaturePad(box.querySelector('#sig'));
-    if (d.signature) {
-      const img = new Image(); img.onload = () => box.querySelector('#sig').getContext('2d').drawImage(img, 10, 10, Math.min(300, img.width / 3), Math.min(120, img.height / 3)); img.src = d.signature;
-    }
-    box.querySelector('[data-act="clear"]').addEventListener('click', () => { pad.clear(); d.signature = null; saveDraft(d); });
+    box.querySelector('[data-act="sign"]').addEventListener('click', async () => {
+      const png = await signSheet({ title: `Podpis – ${displayName(customer)}`, sub: `Podepisuje příjmový doklad (platbu ${fmtMoney(total)}). Podpis se sám zmenší do dokladu.` });
+      if (!png) return;
+      d.signature = png; await saveDraft(d); stepSign(box, ctx);
+    });
+    box.querySelector('[data-act="clear"]')?.addEventListener('click', async () => { d.signature = null; await saveDraft(d); stepSign(box, ctx); });
   }
   box.querySelector('[data-act="fix"]')?.addEventListener('click', () => goStep(ctx, d.kind === 'doklad' ? 'platba' : 'formular'));
   box.querySelectorAll('[data-warn]').forEach((btn) => btn.addEventListener('click', async () => {
@@ -630,7 +635,6 @@ function stepSign(box, ctx) {
   }));
   box.querySelector('[data-act="back"]').addEventListener('click', () => goStep(ctx, 'platba'));
   box.querySelector('[data-act="finish"]').addEventListener('click', async (e) => {
-    if (needsSign && pad && !pad.isEmpty()) d.signature = pad.toDataURL();
     if (needsSign && !d.signature) {
       const ok = await modal({ title: 'Bez podpisu zákazníka?', body: '<p>Zákazník se zatím nepodepsal. Chceš dokončit i tak?</p>', actions: [{ label: 'Zpět k podpisu', value: false }, { label: 'Dokončit bez podpisu', value: true, kind: 'primary' }] });
       if (!ok) return;

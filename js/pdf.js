@@ -140,7 +140,7 @@ function parties(ctx, s, customer, object, rightTitle = 'OBJEDNATEL') {
     ...(customer.ico ? [[`IČO: ${customer.ico}`]] : []),
     ...(customer.phones?.length ? [[`tel. ${customer.phones.join(', ')}`]] : []),
     ...(customer.email && rightTitle === 'ZADAVATEL' ? [[`e-mail: ${customer.email}`]] : []),
-    ...(object ? [['Adresa objektu', ctx.f.r, 7.5, C.muted], [[a.street, [a.zip, a.city].filter(Boolean).join(' '), rightTitle === 'ZADAVATEL' && a.district ? `okres ${a.district}` : ''].filter(Boolean).join(', ')]] : []),
+    ...(object ? [['Adresa objektu', ctx.f.r, 7.5, C.muted], [[object.part ? `${a.street} – ${object.part}` : a.street, [a.zip, a.city].filter(Boolean).join(' '), rightTitle === 'ZADAVATEL' && a.district ? `okres ${a.district}` : ''].filter(Boolean).join(', ')]] : []),
   ];
   const top = ctx.y;
   const col = (x, title, rows) => {
@@ -386,11 +386,13 @@ function reportBody(ctx, d, customer, object, s, imgs, { breakFindings = false, 
   legal('Název, sídlo a IČ právnické nebo podnikající fyzické osoby, jméno a příjmení oprávněné osoby nebo jejího zástupce, provádějící čištění a kontrolu spalinové cesty',
     [f.jmeno, f.adresa, `IČO ${f.ico}`, f.zastupce ? `odpovědný zástupce: ${f.zastupce}` : ''].filter(Boolean).join(', '));
   const a = object?.address || {};
+  const part = (site.part ?? object?.part ?? '').trim();
   const addr = [a.street, [a.zip, a.city].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+  const objAddr = [part ? `${a.street} – ${part}` : a.street, [a.zip, a.city].filter(Boolean).join(' ')].filter(Boolean).join(', ');
   legal('Název, sídlo a IČ, případně jméno a příjmení objednatele', [displayName(customer), customer.billingAddress || addr, customer.ico ? `IČO ${customer.ico}` : ''].filter(Boolean).join(', '));
   if (site.owner?.trim()) legal('Název, sídlo a IČ, případně jméno a příjmení vlastníka objektu', site.owner.trim(), ' **)');
   if (site.place?.trim()) legal('Název, sídlo a IČ právnické nebo podnikající fyzické osoby, případně jméno a příjmení fyzické osoby, u které bylo provedeno čištění a kontrola spalinové cesty', site.place.trim(), ' **)');
-  legal('Adresa objektu, ve kterém bylo provedeno čištění a kontrola spalinové cesty', addr);
+  legal('Adresa objektu, ve kterém bylo provedeno čištění a kontrola spalinové cesty', objAddr);
 
   // specifikace
   ctx.block(() => sec('SPECIFIKACE SPALINOVÉ CESTY, U KTERÉ BYLO PROVEDENO ČIŠTĚNÍ A KONTROLA, VČETNĚ DRUHU PALIVA A DRUHU, TYPU, PROVEDENÍ A VÝKONU PŘIPOJENÉHO SPOTŘEBIČE PALIV'), 120);

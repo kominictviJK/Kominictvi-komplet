@@ -186,3 +186,31 @@ export async function inkFromImage(file) {
   })();
   return { stamp: crop('stamp'), sign: crop('sign'), both };
 }
+
+// Velké podpisové okno přes celou obrazovku – podpis se pak sám ořízne a zmenší do dokumentu.
+// Vrací PNG (data URL), nebo null při zavření křížkem.
+export function signSheet({ title = 'Podpis', sub = '' } = {}) {
+  return new Promise((resolve) => {
+    const el = document.createElement('div');
+    el.className = 'sign-overlay';
+    el.innerHTML = `
+      <div class="sign-top">
+        <div><div class="sign-title"></div><div class="sign-sub"></div></div>
+        <button type="button" class="pdf-close" aria-label="Zavřít">✕</button>
+      </div>
+      <div class="sign-area"><canvas aria-label="Podpisové pole"></canvas><div class="sign-line"></div><span class="sign-x">✕</span></div>
+      <div class="sign-actions">
+        <button type="button" class="btn" data-a="clear">Smazat a začít znovu</button>
+        <button type="button" class="btn primary big" data-a="ok" disabled>Hotovo</button>
+      </div>`;
+    el.querySelector('.sign-title').textContent = title;
+    el.querySelector('.sign-sub').textContent = sub;
+    document.body.append(el);
+    const ok = el.querySelector('[data-a="ok"]');
+    const pad = signaturePad(el.querySelector('canvas'), { onChange: () => { ok.disabled = pad.isEmpty(); } });
+    const close = (v) => { el.remove(); resolve(v); };
+    el.querySelector('.pdf-close').addEventListener('click', () => close(null));
+    el.querySelector('[data-a="clear"]').addEventListener('click', () => pad.clear());
+    ok.addEventListener('click', () => close(pad.isEmpty() ? null : pad.toDataURL()));
+  });
+}
