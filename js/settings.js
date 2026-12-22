@@ -46,6 +46,8 @@ export const DEFAULTS = {
   bezpecnost: {
     zamekMinuty: 15,
   },
+  // EET 2.0: prostredi 'playground' (zkušební server) nebo 'produkce'; overeni = jen ověřit, neevidovat
+  eet: { zapnuto: true, prostredi: 'playground', overeni: false, idJednotky: '', idPokl: 'iPad', timeoutMs: 6000 },
 };
 
 let cache = null;

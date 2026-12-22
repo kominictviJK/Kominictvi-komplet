@@ -94,7 +94,7 @@ export async function seedIfEmpty() {
 }
 
 // Obnoví zkušební data (smaže jen zkušební záznamy)
-export const DATA_STORES = ['customers', 'appointments', 'documents', 'invoices', 'offers', 'expenses', 'events', 'inquiries'];
+export const DATA_STORES = ['customers', 'appointments', 'documents', 'invoices', 'offers', 'expenses', 'events', 'inquiries', 'trzby'];
 
 export async function removeTrialData() {
   for (const store of DATA_STORES) {

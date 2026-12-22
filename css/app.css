@@ -483,3 +483,16 @@ label.chip input { accent-color: var(--bronze); }
 .note-card.done { opacity: .55; }
 /* nápověda v poptávce */
 .dup-hint { border: 2px solid var(--bronze-2); border-radius: var(--radius); padding: 10px 12px; margin: 8px 0; background: #FFF8EA; }
+/* EET 2.0 a platba kartou */
+.bad-box { background: #FDECEA; border-color: #F0B8B0; color: var(--bad, #B3261E); }
+.eet-box { flex-wrap: wrap; margin-top: 12px; }
+.eet-box .sub { flex-basis: 100%; margin: 0; }
+.eet-box .grow { flex-basis: 0; }
+.eet-hint { margin: 10px 0 0; }
+.cardpay { margin-top: 12px; padding: 14px 16px; border: 2px solid var(--bronze-2); border-radius: var(--radius); background: #fff; }
+.cardpay-amount { font-family: var(--head); font-size: 40px; font-weight: 700; color: var(--ink); line-height: 1.1; margin-bottom: 6px; }
+.cardpay .steps-list { margin: 6px 0 12px; }
+.eet-status { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 6px 0 0; }
+.eet-status div { padding: 10px 12px; border-radius: 12px; background: var(--surface-2, #F7F3EC); }
+.eet-status b { display: block; font-size: 22px; font-family: var(--head); }
+.tag.eet { font-size: 11px; }

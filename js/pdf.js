@@ -279,7 +279,7 @@ function receipt(ctx, d, customer, s, payerSign, stampImgs, standalone) {
     ctx.y += 12;
   }
   ctx.line(M, ctx.y, W - M); ctx.y += 4;
-  const paid = d.payment.method === 'faktura' ? 'fakturou – faktura bude zaslána zvlášť' : d.payment.method === 'namiste' ? 'hotově nebo převodem (QR)' : (METHOD_LABEL[d.payment.method] || '').toLowerCase();
+  const paid = d.payment.method === 'faktura' ? 'fakturou – faktura bude zaslána zvlášť' : d.payment.method === 'namiste' ? 'hotově nebo převodem (QR)' : d.payment.method === 'karta' ? 'platební kartou' : (METHOD_LABEL[d.payment.method] || '').toLowerCase();
   ctx.text(`Přijato od: ${displayName(customer)}`, M, ctx.y, { size: 9.5 });
   const tot = `Celkem ${total.toLocaleString('cs-CZ')} Kč`;
   ctx.text(tot, W - M - ctx.width(tot, ctx.f.h, 13), ctx.y - 2, { font: ctx.f.h, size: 13, color: C.bronze });

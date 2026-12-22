@@ -20,6 +20,7 @@ import { buildVisitPdf } from '../pdf.js';
 import { spdString, qrSvg, paymentTotal, METHODS, METHOD_LABEL } from '../payment.js';
 import { signSheet } from '../signature.js';
 import { openDrafts, draftsPanel, wireDrafts, reopenDoc } from '../docactions.js';
+import { eetSettings, docEetState, retryRecord, STATE_LABEL } from '../trzby.js';
 import { shareDocument } from '../share.js';
 import { html, raw, icon, toast, modal, fmtMoney, fmtDate, parseIso } from '../ui.js';
 import { uid } from '../db.js';
@@ -522,7 +523,7 @@ function stepProtocol(box, ctx) {
 // ---------- 2) Platba ----------
 function stepPayment(box, ctx) {
   const { d } = ctx;
-  if (d.payment.method === 'namiste' && !d.vs && !d.no) { reserveNumber(d).then(() => saveDraft(d)).then(() => stepPayment(box, ctx)); return; }
+  if (['namiste', 'karta'].includes(d.payment.method) && !d.vs && !d.no) { reserveNumber(d).then(() => saveDraft(d)).then(() => stepPayment(box, ctx)); return; }
   const s = settings();
   const total = paymentTotal(d.payment.items);
   const qrText = ['qr', 'namiste'].includes(d.payment.method) && d.vs ? spdString({ account: s.firma.ucet, amount: total, vs: d.vs, message: `Kominictvi ${d.no}` }) : null;
@@ -557,12 +558,26 @@ function stepPayment(box, ctx) {
           </div>
           <button class="chip ${d.payment.paid ? 'on' : ''}" data-set="payment.paid" data-v="${JSON.stringify(!d.payment.paid)}" style="margin-top:10px">${d.payment.paid ? '✓ Zaplaceno' : 'Označit jako zaplaceno'}</button>` : ''}
 
+        ${d.payment.method === 'karta' ? html`
+          <div class="cardpay">
+            <div class="cardpay-amount">${fmtMoney(total)}</div>
+            <ol class="steps-list">
+              <li>Na iPhonu otevři <b>SumUp</b> a naťukej <b>${fmtMoney(total)}</b>.</li>
+              <li>Zákazník přiloží kartu (nebo telefon, hodinky) k iPhonu.</li>
+              <li>Až SumUp ukáže, že platba proběhla, ťukni sem:</li>
+            </ol>
+            <button class="btn ${d.payment.paid ? 'primary' : ''} big" data-set="payment.paid" data-v="${JSON.stringify(!d.payment.paid)}">${d.payment.paid ? '✓ Zaplaceno kartou' : 'Zaplaceno kartou'}</button>
+            ${d.payment.paid ? '' : html`<p class="sub" style="margin:8px 0 0">Když platba neprojde, zvol jiný způsob platby.</p>`}
+          </div>` : ''}
+        ${['namiste', 'karta'].includes(d.payment.method) ? (() => { const es = eetSettings(); return es.zapnuto
+          ? html`<p class="sub eet-hint">EET: tržba se po dokončení sama zaeviduje${es.prostredi === 'playground' ? ' (zkušební server)' : es.overeni ? ' (ověřovací mód – neeviduje se)' : ''}.</p>`
+          : html`<p class="sub eet-hint">EET není zapnuté – <a href="#nastaveni-eet">Nastavení → EET</a>.</p>`; })() : ''}
         ${d.payment.method === 'faktura' ? html`<p class="sub">Zákazník nic nepodepisuje. Faktura se připraví ve Financích (etapa 6) a pošle se se zprávou.</p>` : ''}
       </div>
     </div>
     <div style="display:flex;justify-content:space-between;margin-top:14px">
       ${d.kind !== 'doklad' ? html`<button class="btn" data-act="back">‹ Zpět na zprávu</button>` : html`<span></span>`}
-      <button class="btn primary" data-act="next" ${d.payment.method ? '' : 'disabled'}>Pokračovat k podpisu ›</button>
+      <button class="btn primary" data-act="next" ${d.payment.method && !(d.payment.method === 'karta' && !d.payment.paid) ? '' : 'disabled'}>Pokračovat k podpisu ›</button>
     </div>
   `);
   const redraw = () => stepPayment(box, ctx);
@@ -586,7 +601,7 @@ function stepPayment(box, ctx) {
   box.querySelectorAll('[data-method]').forEach((b) => b.addEventListener('click', async () => {
     d.payment.method = b.dataset.method;
     d.payment.paid = false;
-    if (d.payment.method === 'namiste') await reserveNumber(d);
+    if (['namiste', 'karta'].includes(d.payment.method)) await reserveNumber(d);
     await saveDraft(d); keep();
   }));
   box.querySelector('[data-act="back"]')?.addEventListener('click', () => goStep(ctx, 'formular'));
@@ -652,7 +667,7 @@ function stepSign(box, ctx) {
       if (!ok) return;
     }
     e.target.disabled = true;
-    e.target.textContent = 'Vytvářím PDF…';
+    e.target.textContent = ['namiste', 'karta'].includes(d.payment.method) && eetSettings().zapnuto ? 'Vytvářím PDF a eviduji tržbu…' : 'Vytvářím PDF…';
     try {
       const doc = await finalize(d, buildVisitPdf);
       ctx.d = doc; ctx.customer = await get('customers', doc.customerId);
@@ -687,6 +702,7 @@ function stepDone(box, ctx) {
       </div>
       ${customer.phones?.[0] ? html`<p class="sub">Telefon: ${customer.phones[0]}${customer.email ? ` · e-mail: ${customer.email}` : ''}</p>` : ''}
     </div>
+    <div id="eet-state"></div>
     <div id="preview"></div>
     <div style="display:flex;justify-content:space-between;margin-top:14px">
       <span style="display:flex;gap:8px"><a class="btn" href="#karta-${customer.id}">Karta zákazníka</a><button class="btn" data-act="edit">Upravit ${{ doklad: 'doklad', protokol: 'protokol' }[d.kind] || 'zprávu'}</button></span>
@@ -697,6 +713,7 @@ function stepDone(box, ctx) {
     const ok = await shareDocument(d, customer, b.dataset.share);
     if (ok) { d.sent = [...(d.sent || []), { how: b.dataset.share, at: new Date().toISOString() }]; await saveDraft(d); }
   }));
+  renderEetState(box.querySelector('#eet-state'), d);
   box.querySelector('[data-act="edit"]').addEventListener('click', async () => {
     if (await reopenDoc(d)) { ctx.d = await get('documents', d.id); draw(ctx); }
   });
@@ -705,3 +722,26 @@ function stepDone(box, ctx) {
   });
 }
 
+
+// Stav evidence tržby (EET) u dokončeného dokladu
+export async function renderEetState(el, d) {
+  if (!el) return;
+  const st = await docEetState(d.id);
+  if (!st) { el.innerHTML = ''; return; }
+  const cls = { ok: 'ok-box', overeno: 'ok-box', pending: '', error: 'bad-box' }[st.state] || '';
+  const last = st.recs.at(-1);
+  el.innerHTML = String(html`<div class="note-box eet-box ${cls}">
+    <b>EET: ${STATE_LABEL[st.state]}</b>
+    ${st.state === 'ok' ? html`<span class="sub">POK ${st.pok}${st.test ? ' · zkušební server (neplatí)' : ''}</span>` : ''}
+    ${st.state === 'pending' ? html`<span class="sub">${st.error || 'odešle se samo'} – aplikace to zkouší znovu každou minutu, zákon dává 48 hodin.</span>` : ''}
+    ${st.state === 'error' ? html`<span class="sub">${st.error}</span>` : ''}
+    ${last?.varovani?.length ? html`<span class="sub">${last.varovani.join(' · ')}</span>` : ''}
+    <span class="grow"></span>
+    ${['pending', 'error'].includes(st.state) ? html`<button class="btn small" data-eet-retry>Odeslat znovu</button>` : ''}
+  </div>`);
+  el.querySelector('[data-eet-retry]')?.addEventListener('click', async (e) => {
+    e.target.disabled = true; e.target.textContent = 'Odesílám…';
+    for (const r of st.recs.filter((x) => ['pending', 'error'].includes(x.state))) await retryRecord(r.id);
+    renderEetState(el, d);
+  });
+}

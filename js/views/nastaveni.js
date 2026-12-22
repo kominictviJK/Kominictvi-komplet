@@ -25,6 +25,7 @@ const SECTIONS = [
   { id: 'lhuty', label: 'Lhůty a plánování', sub: (s) => `${s.lhuty.tuhaMesice} / ${s.lhuty.kondenzacniMesice} měsíců · oslovit ${s.lhuty.oslovitMesicePredem} měs. předem` },
   { id: 'finance', label: 'Finance', sub: (s) => `paušál ${s.finance.pausalPasmo}. pásmo · upomínky ${s.finance.upominkaDny.join(' a +')} dní` },
   { id: 'propojeni', label: 'Propojení', sub: (s) => `Mapy.cz ${s.propojeni?.mapyKey ? '✓' : '–'} · Google ${s.propojeni?.googleUrl ? '✓' : '–'} · AI ${s.propojeni?.aiKey ? '✓' : '–'} · banka ${s.propojeni?.fioToken ? '✓' : 'výpis'}`, warn: (s) => !s.propojeni?.mapyKey || !s.propojeni?.googleUrl || !s.propojeni?.aiKey },
+  { id: 'eet', label: 'EET – evidence tržeb', sub: (s) => (!s.eet?.zapnuto ? 'vypnuto' : s.eet.prostredi === 'produkce' ? (s.eet.overeni ? 'ostrý server · jen ověřování' : 'ostrý provoz') : 'zkušební server'), warn: (s) => !s.rezim.zkusebni && (!s.eet?.zapnuto || s.eet.prostredi !== 'produkce' || s.eet.overeni) },
   { id: 'napady', label: 'Poznámky pro úpravy', sub: () => 'co tě v praxi zarazilo · poslat Claudovi' },
   { id: 'data', label: 'Data a bezpečnost', sub: (s) => (s.rezim.zkusebni ? 'zkušební režim · koš · zálohy' : 'koš · zálohy · Face ID'), ok: () => true },
 ];
@@ -96,6 +97,7 @@ export async function render(el, { args, go }) {
   else if (current.id === 'propojeni') await renderConnections(box, s);
   else if (current.id === 'data') await renderData(box, s, () => render(el, { args, go }));
   else if (current.id === 'napady') await renderNotes(box, () => render(el, { args, go }));
+  else if (current.id === 'eet') await renderEet(box, () => render(el, { args, go }));
   else box.innerHTML = String(html`<div class="page-head"><h2>${current.label}</h2></div><div class="card soon" style="min-height:240px"><span class="stage">Etapa ${current.stage}</span><p>Tahle sekce se doplní v etapě ${current.stage}.</p></div>`);
 }
 
@@ -290,7 +292,11 @@ async function renderData(box, s, rerender) {
   box.querySelector('[data-act="golive"]')?.addEventListener('click', async () => {
     const st = settings(); const p = st.propojeni || {};
     const own = await ownTrialCustomers();
+    const T = await import('../trzby.js');
+    const eetCert = await T.ownCertificate();
+    const eetReady = !!eetCert && !eetCert.playground && /^[1-9]\d{0,8}$/.test(String(st.eet?.idJednotky || ''));
     const checks = [
+      ['EET – ostrý certifikát a evidenční jednotka', eetReady],
       ['Číslo účtu', !!st.firma.ucet], ['Razítko', !!st.firma.razitko], ['Podpis', !!st.firma.podpis],
       ['Mapy.cz', !!p.mapyKey], ['Pomocník Google', !!p.googleUrl], ['AI', !!p.aiKey], ['Heslo záloh', !!st.bezpecnost.zalohaHeslo],
     ];
@@ -307,7 +313,8 @@ async function renderData(box, s, rerender) {
     if (!ok) return;
     if (!['OSTRÝ', 'OSTRY'].includes(ok.word)) { toast('Nepřepnuto – potvrzovací slovo nesedí'); return; }
     await goLive({ keepOwn: ok.keep });
-    await saveSettings({ rezim: { zkusebni: false, ostryOd: new Date().toISOString() } });
+    // EET naostro: ostrý server, bez ověřovacího módu (bez certifikátu tržby počkají ve frontě a Dnes upozorní)
+    await saveSettings({ rezim: { zkusebni: false, ostryOd: new Date().toISOString() }, eet: { ...T.eetSettings(), zapnuto: true, prostredi: 'produkce', overeni: false } });
     toast('Ostrý provoz zapnut. Hodně štěstí!');
     location.hash = '#dnes';
     location.reload();
@@ -623,4 +630,126 @@ async function renderNotes(box, rerender) {
   });
   box.querySelectorAll('[data-done]').forEach((b) => b.addEventListener('click', async () => { const n = notes.find((x) => x.id === b.dataset.done); await markNote(n, !n.done); rerender(); }));
   box.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => { await deleteNote(b.dataset.del); rerender(); }));
+}
+
+// ---------- EET 2.0 ----------
+async function renderEet(box, rerender) {
+  const T = await import('../trzby.js');
+  const es = T.eetSettings();
+  const own = await T.ownCertificate();
+  const st = await T.queueStatus();
+  const s = settings();
+  const ok = st.recs.filter((r) => r.state === 'ok' && !r.test).length;
+  const days = own ? Math.round((new Date(own.validTo) - Date.now()) / 86400000) : null;
+  const recent = st.recs.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 8);
+  const save = async (patch) => { await saveSettings({ eet: { ...es, ...patch } }); rerender(); };
+  box.innerHTML = String(html`
+    <div class="page-head"><h2>EET – evidence tržeb</h2><span class="grow"></span>
+      ${es.zapnuto ? html`<span class="tag ${es.prostredi === 'produkce' && !es.overeni ? 'ok' : 'warn'}">${es.prostredi === 'produkce' ? (es.overeni ? 'ostrý server – jen ověřování' : 'ostrý provoz') : 'zkušební server'}</span>` : html`<span class="tag">vypnuto</span>`}</div>
+    <p class="sub" style="margin:-6px 0 12px">Platby na místě (hotově, QR, kartou) se po dokončení zprávy samy odešlou finanční správě. Bez signálu čekají ve frontě a odešlou se, jakmile je internet (zákon dává 48 hodin). Faktury placené převodem se neevidují. Storno nebo smazání zaevidované zprávy se samo vyrovná zápornou tržbou.</p>
+
+    <div class="card">
+      <div class="card-title"><h3>Evidence</h3></div>
+      <div class="chips">
+        <button class="chip ${es.zapnuto ? 'on' : ''}" data-eet="zapnuto" data-v="${JSON.stringify(!es.zapnuto)}">${es.zapnuto ? '✓ Evidence zapnutá' : 'Zapnout evidenci'}</button>
+      </div>
+      <div class="field" style="margin-top:12px"><span>Kam se tržby posílají</span>
+        <div class="chips">
+          <button class="chip ${es.prostredi === 'playground' ? 'on' : ''}" data-eet="prostredi" data-v='"playground"'>Zkušební server (Playground)</button>
+          <button class="chip ${es.prostredi === 'produkce' ? 'on' : ''}" data-eet="prostredi" data-v='"produkce"'>Ostrý provoz</button>
+        </div>
+        <span class="sub">${es.prostredi === 'playground' ? 'Zkušební server finanční správy – nic se doopravdy neeviduje. Funguje i bez vlastního certifikátu (použije se veřejný testovací).' : 'Tržby se evidují doopravdy. Zkušební zprávy (zkušební režim aplikace) se sem posílají jen v režimu „Jen ověřovat“, kdy se nic neeviduje.'}</span>
+      </div>
+      ${es.prostredi === 'produkce' ? html`<div class="chips" style="margin-top:10px"><button class="chip ${es.overeni ? 'on' : ''}" data-eet="overeni" data-v="${JSON.stringify(!es.overeni)}">${es.overeni ? '✓ Jen ověřovat (neevidovat)' : 'Jen ověřovat (neevidovat)'}</button><span class="sub" style="align-self:center">na vyzkoušení s ostrým certifikátem před 1. 1. 2027 – pak vypnout</span></div>` : ''}
+      ${!s.rezim.zkusebni && es.zapnuto && (es.prostredi !== 'produkce' || es.overeni) ? html`<div class="note-box bad-box" style="margin-top:10px">Aplikace je v ostrém provozu, ale EET ${es.prostredi !== 'produkce' ? 'posílá na zkušební server' : 'jen ověřuje'} – tržby se neevidují!</div>` : ''}
+    </div>
+
+    <div class="card">
+      <div class="card-title"><h3>Pokladní certifikát</h3>${own ? html`<span class="tag ${own.playground ? 'warn' : days < 30 ? 'warn' : 'ok'}">${own.playground ? 'testovací' : `platí ještě ${days} dní`}</span>` : html`<span class="tag warn">nenahraný</span>`}</div>
+      ${own ? html`<div class="kv"><span>EIČ</span><b>${own.eic}</b></div><div class="kv"><span>Platnost do</span><b>${fmtDate(new Date(own.validTo))}</b></div><div class="kv"><span>Vydal</span><span class="sub">${own.issuer}</span></div><div class="kv"><span>Soubor</span><span class="sub">${own.fileName}</span></div>`
+        : html`<p class="sub" style="margin-top:0">Certifikát si vygeneruješ v <b>MOJE daně → DIS+ → Evidence tržeb</b> (soubor .p12 a heslo). Stáhnout ho jde jen 30 dní od vydání – ulož si ho i do Souborů.</p>`}
+      ${own && !own.playground && days < 30 ? html`<div class="note-box" style="margin-top:8px">Certifikát brzy vyprší – v DIS+ vygeneruj nový a nahraj ho sem.</div>` : ''}
+      <div class="row-btns" style="margin-top:10px">
+        <label class="btn ${own ? 'soft' : 'primary'}">${own ? 'Nahrát nový certifikát' : 'Nahrát certifikát (.p12)'}<input type="file" id="eet-p12" accept=".p12,.pfx,application/x-pkcs12" hidden></label>
+        ${own ? html`<button class="btn soft danger" data-act="eet-rm">Odebrat</button>` : ''}
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><h3>Údaje z DIS+</h3></div>
+      <div class="grid c2">
+        <label class="field"><span>Číslo evidenční jednotky</span><input class="input" id="eet-unit" inputmode="numeric" value="${es.idJednotky}" placeholder="přidělí DIS+ (např. 1234)"></label>
+        <label class="field"><span>Označení pokladny</span><input class="input" id="eet-pokl" value="${es.idPokl}" placeholder="iPad" maxlength="20"></label>
+      </div>
+      <p class="sub" style="margin-bottom:0">Evidenční jednotku založíš v DIS+ jako druh <b>„poplatník“</b> (práce u zákazníků bez provozovny). Označení pokladny si zvolíš sám – stačí „iPad“.</p>
+      <div class="row-btns" style="margin-top:10px">
+        <button class="btn primary" data-act="eet-save">Uložit</button>
+        <button class="btn soft" data-act="eet-test">Otestovat spojení</button>
+      </div>
+      <p class="sub" id="eet-test-out" style="margin-bottom:0"></p>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><h3>Odeslané tržby</h3>${st.pending || st.errors ? html`<button class="btn small" data-act="eet-send">Odeslat čekající</button>` : ''}</div>
+      <div class="eet-status">
+        <div><b>${ok}</b><span class="sub">zaevidováno</span></div>
+        <div><b>${st.pending}</b><span class="sub">čeká na odeslání${st.overdue ? ' – přes 24 h!' : ''}</span></div>
+        <div><b>${st.errors}</b><span class="sub">chyba</span></div>
+      </div>
+      ${recent.length ? html`<div style="margin-top:10px">${recent.map((r) => html`<div class="kv"><span>${r.porad_cis} · ${r.customerName || ''}<br><span class="sub">${fmtDate(new Date(r.createdAt))} · ${r.env === 'playground' ? 'zkušební server' : r.overeni ? 'ověřovací mód' : 'ostrý provoz'}${r.lastError && r.state !== 'ok' ? ` · ${r.lastError}` : ''}</span></span><span style="text-align:right"><b>${r.celk_trzba.replace('.', ',')} Kč</b><br><span class="tag eet ${r.state === 'ok' || r.state === 'overeno' ? 'ok' : r.state === 'error' ? 'bad' : 'warn'}">${T.STATE_LABEL[r.state]}</span>${r.state === 'error' ? html` <button class="btn small" data-retry="${r.id}">Znovu</button>` : ''}</span></div>`)}</div>` : html`<p class="sub">Zatím žádné tržby.</p>`}
+    </div>
+
+    <div class="card">
+      <div class="card-title"><h3>Jak EET zprovoznit (jednou)</h3></div>
+      <ol class="steps-list">
+        <li>Přihlas se do <b>MOJE daně</b> (mojedane.gov.cz) → <b>DIS+</b> → aktivuj <b>Evidence tržeb</b>.</li>
+        <li>Založ <b>evidenční jednotku</b> – druh „poplatník“ (pracuješ u zákazníků). Číslo, které dostane, opiš sem nahoru.</li>
+        <li>Vygeneruj <b>pokladní certifikát</b> – stáhneš soubor .p12 a heslo. Soubor si ulož do Souborů v iPadu.</li>
+        <li>Tady ťukni na <b>Nahrát certifikát</b>, vyber soubor a zadej heslo.</li>
+        <li>Přepni na <b>Ostrý provoz</b> se zapnutým „Jen ověřovat“ a dej <b>Otestovat spojení</b>. Při přepnutí aplikace na ostrý provoz „Jen ověřovat“ vypni.</li>
+      </ol>
+      <p class="sub" style="margin-bottom:0">EET OFF (přirážka k paušální dani) nevolíš – evidence je zdarma. Leden 2027 je pilotní měsíc, naostro se kontroluje od února.</p>
+    </div>`);
+
+  box.querySelectorAll('[data-eet]').forEach((b) => b.addEventListener('click', () => save({ [b.dataset.eet]: JSON.parse(b.dataset.v) })));
+  box.querySelector('[data-act="eet-save"]').addEventListener('click', async () => {
+    const unit = box.querySelector('#eet-unit').value.trim(), pokl = box.querySelector('#eet-pokl').value.trim() || 'iPad';
+    if (unit && !/^[1-9][0-9]{0,8}$/.test(unit)) { toast('Číslo evidenční jednotky jsou jen číslice'); return; }
+    await save({ idJednotky: unit, idPokl: pokl });
+    toast('Uloženo');
+  });
+  box.querySelector('[data-act="eet-test"]').addEventListener('click', async (e) => {
+    const out = box.querySelector('#eet-test-out');
+    e.target.disabled = true; out.textContent = 'Odesílám zkušební zprávu 0 Kč (nic se neeviduje)…';
+    const unit = box.querySelector('#eet-unit').value.trim(), pokl = box.querySelector('#eet-pokl').value.trim() || 'iPad';
+    if (unit !== es.idJednotky || pokl !== es.idPokl) await saveSettings({ eet: { ...es, idJednotky: unit, idPokl: pokl } });
+    try {
+      const r = await T.testConnection();
+      out.innerHTML = String(html`<b style="color:${r.ok ? 'var(--ok)' : 'var(--bad)'}">${r.ok ? '✓ ' : '✕ '}${r.text}</b>${r.warn?.length ? html`<br>${r.warn.join(' · ')}` : ''}`);
+    } catch (err) { out.textContent = `✕ ${err.message}`; }
+    e.target.disabled = false;
+  });
+  box.querySelector('#eet-p12').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = ''; // stejný soubor jde vybrat znovu (např. po špatném hesle)
+    if (!file) return;
+    const pw = await modal({ title: 'Heslo k certifikátu', body: '<p class="sub">Heslo jsi dostal v DIS+ spolu se souborem.</p><input class="input" id="p12-pw" type="password" autocomplete="off">', actions: [{ label: 'Zrušit', value: null }, { label: 'Nahrát', kind: 'primary', value: (r) => r.querySelector('#p12-pw').value }],
+      onOpen: (r) => setTimeout(() => r.querySelector('#p12-pw')?.focus(), 50) });
+    if (pw === null || pw === undefined) return;
+    try {
+      const c = await T.importCertificate(file, pw);
+      toast(`Certifikát nahrán – EIČ ${c.eic}`);
+      if (!c.playground && es.prostredi !== 'produkce') await saveSettings({ eet: { ...es, prostredi: 'produkce', overeni: settings().rezim.zkusebni } });
+      rerender();
+    } catch (err) { toast(err.message); }
+  });
+  box.querySelector('[data-act="eet-rm"]')?.addEventListener('click', async () => {
+    if (await modal({ title: 'Odebrat certifikát?', body: '<p>Bez certifikátu se tržby neodešlou (počkají ve frontě).</p>', actions: [{ label: 'Zpět', value: false }, { label: 'Odebrat', kind: 'danger', value: true }] })) { await T.removeCertificate(); rerender(); }
+  });
+  box.querySelector('[data-act="eet-send"]')?.addEventListener('click', async (e) => {
+    e.target.disabled = true; e.target.textContent = 'Odesílám…';
+    for (const r of st.recs.filter((x) => x.state === 'error')) await T.retryRecord(r.id);
+    await T.processQueue(); rerender();
+  });
+  box.querySelectorAll('[data-retry]').forEach((b) => b.addEventListener('click', async () => { b.disabled = true; await T.retryRecord(b.dataset.retry); rerender(); }));
 }

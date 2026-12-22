@@ -7,6 +7,7 @@ import { FUEL_LABEL } from '../lhuty.js';
 import { KIND_LABEL, BLOCKS, backToInquiries, moveAppointment, reorder, tomorrow, addDays } from '../planning.js';
 import { enableDrag } from '../dragsort.js';
 import { openDrafts, draftNames, draftsPanel, wireDrafts } from '../docactions.js';
+import { queueStatus, processQueue, eetSettings, DEADLINE_H } from '../trzby.js';
 import { pickTermin } from '../termin.js';
 import { smsQueue } from '../smsqueue.js';
 import { fill, dayPhrase, blockPhrase } from '../texts.js';
@@ -48,6 +49,10 @@ export async function render(el, { go } = {}) {
   const tIso = isoDate(today);
   const visits = await load(today);
   const drafts = await openDrafts();
+  const eetQ = await queueStatus();
+  const es = eetSettings();
+  const live = !settings().rezim.zkusebni;
+  const eetWarn = eetQ.errors ? 'error' : eetQ.overdue ? 'overdue' : live && (!es.zapnuto || es.prostredi !== 'produkce' || es.overeni) ? 'off' : eetQ.pending ? 'pending' : null;
   const dNames = await draftNames(drafts);
   const active = visits.filter((v) => v.status !== 'missed');
   const s = settings();
@@ -84,6 +89,15 @@ export async function render(el, { go } = {}) {
       ${url && planned.length ? html`<a class="btn primary" href="${url}" target="_blank" rel="noopener">${icon('route')} Trasa dne v Mapy.cz</a>` : ''}
     </div>
 
+    ${eetWarn ? html`<div class="note-box ${eetWarn === 'pending' ? '' : 'bad-box'}" style="margin-bottom:12px">
+      <span><b>EET:</b> ${eetWarn === 'error' ? `${eetQ.errors} ${eetQ.errors === 1 ? 'tržba se nepodařila odeslat' : 'tržby se nepodařilo odeslat'} – oprav nastavení a odešli znovu.`
+        : eetWarn === 'overdue' ? `${eetQ.pending} ${eetQ.pending === 1 ? 'tržba čeká' : 'tržby čekají'} na odeslání už ${Math.floor(eetQ.ageH)} h – lhůta je ${DEADLINE_H} h. Připoj se k internetu.`
+          : eetWarn === 'off' ? 'Aplikace je v ostrém provozu, ale evidence tržeb neběží naostro – tržby se neevidují!'
+            : `${eetQ.pending} ${eetQ.pending === 1 ? 'tržba čeká' : 'tržby čekají'} na signál, odešle se sama.`}</span>
+      <span class="grow"></span>
+      ${eetQ.pending && eetWarn !== 'off' ? html`<button class="btn small" data-act="eet-send">Odeslat teď</button>` : ''}
+      <a class="btn small" href="#nastaveni-eet">Nastavení EET</a>
+    </div>` : ''}
     ${draftsPanel(drafts, dNames, { note: 'nedokončené – pokračuj, nebo zahoď' })}
     <div class="today-banner">
       ${dayOver ? html`
@@ -144,6 +158,7 @@ export async function render(el, { go } = {}) {
 
   const rerender = () => render(el, { go });
   wireDrafts(el, drafts, dNames, rerender);
+  el.querySelector('[data-act="eet-send"]')?.addEventListener('click', async (e) => { e.target.disabled = true; e.target.textContent = 'Odesílám…'; await processQueue(); rerender(); });
   fillExtras(el, { visits: active, home: (await homePosition()) || s.lhuty.domovGps }).catch(() => {});
   el.querySelectorAll('[data-start]').forEach((b) => b.addEventListener('click', () => go(`navsteva/zacit/${b.dataset.start}`)));
   el.querySelectorAll('[data-doc]').forEach((b) => b.addEventListener('click', () => go(`navsteva/${b.dataset.doc}`)));

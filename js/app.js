@@ -100,6 +100,7 @@ async function start() {
   initLock();
   const seeded = settings().rezim.zkusebni ? await seedIfEmpty() : false;
   purgeTrash().catch(() => {});
+  import('./trzby.js').then((m) => m.startEetQueue()).catch(() => {}); // EET: odeslat čekající tržby
   requestPersistence().catch(() => {});
   window.addEventListener('hashchange', renderView);
   await renderView();

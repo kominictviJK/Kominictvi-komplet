@@ -1,6 +1,7 @@
 // Historie – archiv všech dokumentů, kontrola číselné řady, storno a oprava, export
 import { all, put, get } from '../db.js';
 import { deleteDoc, reopenDoc } from '../docactions.js';
+import { syncDocument, docEetState, STATE_LABEL } from '../trzby.js';
 import { displayName, norm } from '../customers.js';
 import { paymentTotal, METHOD_LABEL as METHODS } from '../payment.js';
 import { createDraft, saveDraft, visitDurations } from '../visit.js';
@@ -12,7 +13,11 @@ const TYPES = [['vse', 'Vše'], ['zprava', 'Zprávy'], ['protokol', 'Protokoly']
 const KIND = { zprava: 'Zpráva', protokol: 'Protokol', doklad: 'Doklad', faktura: 'Faktura' };
 
 export async function render(el, { go }) {
-  const [docs, invs, customers] = await Promise.all([all('documents'), all('invoices'), all('customers')]);
+  const [docs, invs, customers, trz] = await Promise.all([all('documents'), all('invoices'), all('customers'), all('trzby')]);
+  // EET: nejhorší stav tržeb dokladu (chyba > čeká > zaevidováno)
+  const eet = new Map();
+  const rank = { error: 3, pending: 2, overeno: 1, ok: 0 };
+  for (const t of trz) { const cur = eet.get(t.docId); if (!cur || rank[t.state] > rank[cur]) eet.set(t.docId, t.state); }
   const cust = new Map(customers.map((c) => [c.id, c]));
   const now = new Date();
   if (!state.month) state.month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
@@ -62,6 +67,7 @@ export async function render(el, { go }) {
           <span class="hno">${r.no}</span>
           <span class="main"><span class="title" style="font-size:16px">${c ? displayName(c) : '—'}</span><span class="meta"><span class="tag">${KIND[r.kind]}</span> ${r.sub || ''}</span></span>
           <span class="tag ${r.storno ? '' : r.pay?.includes('po splatnosti') ? 'bad' : r.pay?.includes('splatná') ? 'warn' : 'ok'}">${r.pay}</span>
+          ${eet.has(r.id) ? html`<span class="tag eet ${['ok', 'overeno'].includes(eet.get(r.id)) ? 'ok' : eet.get(r.id) === 'error' ? 'bad' : 'warn'}" title="EET">EET ${eet.get(r.id) === 'ok' ? '✓' : eet.get(r.id) === 'overeno' ? 'ověřeno' : eet.get(r.id) === 'error' ? 'chyba' : 'čeká'}</span>` : ''}
           <span class="hamount">${fmtMoney(r.amount)}</span>
           <span class="sub">${r.sent}</span>
         </button>`;
@@ -78,7 +84,8 @@ export async function render(el, { go }) {
     const d = await get('documents', id);
     const act = await modal({
       title: `${KIND[d.kind]} ${d.no}`,
-      body: String(html`<p>${displayName(cust.get(d.customerId) || {})} · ${fmtDate(parseIso(d.date))} · ${fmtMoney(paymentTotal(d.payment.items))} · ${METHODS[d.payment.method]}</p>${d.storno ? html`<p class="sub">Stornováno: ${d.storno.reason}</p>` : ''}`),
+      body: String(html`<p>${displayName(cust.get(d.customerId) || {})} · ${fmtDate(parseIso(d.date))} · ${fmtMoney(paymentTotal(d.payment.items))} · ${METHODS[d.payment.method]}</p>${d.storno ? html`<p class="sub">Stornováno: ${d.storno.reason}</p>` : ''}
+        ${trz.filter((t) => t.docId === d.id).map((t) => html`<p class="sub" style="margin:4px 0">EET ${t.porad_cis}: ${t.celk_trzba.replace('.', ',')} Kč – <b>${STATE_LABEL[t.state]}</b>${t.pok ? ` · POK ${t.pok}` : ''}${t.test ? ' (zkušební server)' : ''}${t.state !== 'ok' && t.lastError ? ` · ${t.lastError}` : ''}</p>`)}`),
       actions: [{ label: 'Otevřít a odeslat', value: 'open', kind: 'primary' }, ...(d.storno ? [] : [{ label: 'Upravit (stejné číslo)', value: 'edit' }, { label: 'Opravit (storno + nový)', value: 'fix' }, { label: 'Stornovat', value: 'storno', kind: 'danger' }]), { label: 'Smazat (vytvořeno omylem)', value: 'delete', kind: 'danger' }, { label: 'Zavřít', value: null }],
     });
     if (act === 'open') go(`navsteva/${d.id}`);
@@ -88,6 +95,7 @@ export async function render(el, { go }) {
       const reason = await modal({ title: act === 'fix' ? 'Důvod opravy' : 'Důvod storna', body: '<input class="input" id="st-r" placeholder="např. špatná částka">', actions: [{ label: 'Zpět', value: null }, { label: 'Potvrdit', kind: 'danger', value: (r) => r.querySelector('#st-r').value.trim() || 'bez udání důvodu' }] });
       if (!reason) return;
       await put('documents', { ...d, storno: { reason, at: new Date().toISOString() } });
+      await syncDocument({ ...d, storno: { reason } });
       if (act === 'fix') {
         const n = await createDraft({ customerId: d.customerId, objectId: d.objectId, kind: d.kind });
         Object.assign(n, { chimneys: structuredClone(d.chimneys), protocol: d.protocol ? structuredClone(d.protocol) : undefined, protocolChimneyId: d.protocolChimneyId, purpose: d.purpose, payment: { ...structuredClone(d.payment), paid: false }, note: d.note, corrects: d.no, step: d.kind === 'doklad' ? 'platba' : 'formular' });

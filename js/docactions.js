@@ -2,6 +2,7 @@
 import { all, put, get, update, moveToTrash } from './db.js';
 import { paymentTotal } from './payment.js';
 import { displayName } from './customers.js';
+import { syncDocument } from './trzby.js';
 import { html, toast, modal, parseIso, fmtDate, fmtMoney } from './ui.js';
 
 const KIND = { zprava: 'Zpráva', protokol: 'Protokol', doklad: 'Doklad' };
@@ -73,6 +74,7 @@ export async function deleteDoc(d, name) {
     });
     if (!ok) return false;
     await put('documents', { ...d, status: 'final', storno: { reason: d.status === 'draft' ? 'nedokončeno – zahozeno' : 'vytvořeno omylem (duplicitní)', at: new Date().toISOString() } });
+    if (d.status === 'final') await syncDocument({ ...d, storno: { reason: 'omyl' } });
     toast(`${d.no} stornováno jako omyl`);
     return true;
   }
@@ -84,6 +86,7 @@ export async function deleteDoc(d, name) {
     actions: [{ label: 'Zpět', value: false }, { label: 'Smazat', value: true, kind: 'danger' }],
   });
   if (!ok) return false;
+  if (d.status === 'final') await syncDocument(d, { deleted: true }); // zaevidovanou tržbu vyrovná záporná
   await moveToTrash('documents', d.id, `${KIND[d.kind]} ${d.no} – ${name}`);
   await update('counters', key, (cur) => ({ ...cur, key, last: Math.max(0, (cur?.last || 1) - 1) }));
   // návštěva v plánu: přepojit na jinou zprávu téhož dne, jinak vrátit k vyřízení

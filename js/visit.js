@@ -177,7 +177,7 @@ export async function finalize(draft, pdfBuilder) {
   // úprava už vydané zprávy: stejné číslo i datum provedení, záloha původní verze se zahodí
   const doc = { ...draft, status: 'final', no: num.no, vs: num.vs, date: draft.editing ? draft.date : isoDate(date), finalizedAt: date.toISOString() };
   if (draft.editing) { doc.editedAt = date.toISOString(); delete doc.editing; delete doc.editOrig; }
-  doc.payment.paid = ['hotove', 'qr', 'namiste'].includes(doc.payment.method) ? (doc.payment.method === 'hotove' || doc.payment.paid) : false;
+  doc.payment.paid = ['hotove', 'qr', 'namiste', 'karta'].includes(doc.payment.method) ? (['hotove', 'karta'].includes(doc.payment.method) || doc.payment.paid) : false;
   const customer = await get('customers', doc.customerId);
   doc.customerName = displayName(customer);
   doc.title = doc.kind === 'doklad' ? doc.purpose : doc.kind === 'protokol' ? 'protokol k revizi' : `${doc.chimneys.length} ${doc.chimneys.length === 1 ? 'komín' : doc.chimneys.length < 5 ? 'komíny' : 'komínů'}`;
@@ -221,6 +221,8 @@ export async function finalize(draft, pdfBuilder) {
     const ap = await get('appointments', doc.appointmentId);
     if (ap) await put('appointments', { ...ap, status: 'done', documentId: doc.id });
   }
+  // EET 2.0: platba na místě se zaeviduje hned (bez signálu jde do fronty); u úpravy se pošle jen rozdíl částky
+  try { const { syncDocument } = await import('./trzby.js'); await syncDocument(doc); } catch (e) { console.warn('EET', e); }
   return doc;
 }
 

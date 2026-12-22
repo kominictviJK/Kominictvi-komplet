@@ -72,9 +72,10 @@ async function tabOverview(box, go) {
       </div>
       <div class="card">
         <h3 style="margin-bottom:8px">Jak lidé platili · ${monthName(mi)}</h3>
-        <div class="kv"><span>Na místě (hotově / QR)</span><b>${fmtMoney(cur.onsite)}</b></div>
+        <div class="kv"><span>Na místě (hotově / QR / kartou)</span><b>${fmtMoney(cur.onsite)}</b></div>
         <div class="kv" style="padding-left:14px"><span class="sub">z toho přes QR na účet</span><span>${fmtMoney(cur.qr)}</span></div>
         <div class="kv" style="padding-left:14px"><span class="sub">hotově</span><span>${fmtMoney(cur.cash)}</span></div>
+        ${cur.card ? html`<div class="kv" style="padding-left:14px"><span class="sub">kartou (SumUp, poplatek cca ${fmtMoney(Math.round(cur.card * 0.0195))})</span><span>${fmtMoney(cur.card)}</span></div>` : ''}
         <div class="kv"><span>Faktury</span><b>${fmtMoney(cur.invoice)}</b></div>
         ${dups.length ? html`<div class="note-box" style="margin-top:8px"><b>Platba navíc:</b> ${dups.map((q) => q.title).join(' · ')} <button class="btn small" data-dupok>Vyřízeno</button></div>` : ''}
         <a class="note-box ${unpaid.length ? '' : 'ok-box'}" href="#finance-faktury" style="text-decoration:none;margin-top:10px">${unpaid.length ? html`<b>${unpaid.length} ${unpaid.length === 1 ? 'faktura neuhrazena' : 'faktury neuhrazené'}</b><span class="grow"></span>${fmtMoney(unpaid.reduce((s2, i) => s2 + i.total, 0))} →` : '✓ Všechny faktury uhrazené'}</a>
