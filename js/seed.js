@@ -130,8 +130,16 @@ export async function ownTrialCustomers() { return (await all('customers')).filt
 // Přepnutí na ostrý provoz: smaže zkoušky (návštěvy, dokumenty, faktury, nabídky, náklady, plány) a ukázkové zákazníky;
 // vlastní zákazníky může ponechat. Číselné řady začnou od 1.
 export async function goLive({ keepOwn = true } = {}) {
+  // u vlastních zákazníků se ponechají i jejich zakázky/poptávky a budoucí domluvené termíny (zadané předem na rok 2027)
+  const kept = new Set(keepOwn ? (await all('customers')).filter((c) => c.trial && !c.demo).map((c) => c.id) : []);
+  const today = new Date().toISOString().slice(0, 10);
   for (const store of DATA_STORES.filter((x) => x !== 'customers')) {
-    for (const item of await all(store)) if (item.trial) await del(store, item.id);
+    for (const item of await all(store)) {
+      if (!item.trial) continue;
+      const keepItem = kept.has(item.customerId) && ((store === 'inquiries' && ['open', 'waiting'].includes(item.stage)) || (store === 'appointments' && item.status === 'planned' && item.date >= today));
+      if (keepItem) await putMany(store, [{ ...item, trial: false }]);
+      else await del(store, item.id);
+    }
   }
   for (const c of await all('customers')) {
     if (!c.trial) continue;

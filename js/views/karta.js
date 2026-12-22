@@ -2,14 +2,21 @@
 import { all, byIndex } from '../db.js';
 import { draftsPanel, wireDrafts } from '../docactions.js';
 import { rememberCustomer } from '../search.js';
+import { KIND_LABEL } from '../planning.js';
+import { periodState, photoStrip, wirePhotoClicks } from '../zakazky.js';
 import { getCustomer, saveCustomer, archiveCustomer, deleteCustomer, displayName, neighbours, salutation, TYPES, DELIVERY } from '../customers.js';
 import { dueState, nextCheck, DUE_TAG, FUEL_LABEL } from '../lhuty.js';
-import { html, icon, fmtPhone, fmtDate, parseIso, toast, modal } from '../ui.js';
+import { html, icon, fmtPhone, fmtDate, fmtMoney, parseIso, toast, modal } from '../ui.js';
 
 export async function render(el, { args, go }) {
   const c = await getCustomer(args[0]);
   if (!c) { el.innerHTML = String(html`<div class="card empty">Zákazník nenalezen. <a href="#zakaznici">Zpět na zákazníky</a></div>`); return; }
-  const [everyone, docs] = await Promise.all([all('customers'), byIndex('documents', 'customerId', c.id)]);
+  const [everyone, docs, inqAll, apAll] = await Promise.all([all('customers'), byIndex('documents', 'customerId', c.id), all('inquiries'), byIndex('appointments', 'customerId', c.id)]);
+  // zakázky a poptávky zákazníka: otevřené / čekající + domluvené termíny
+  const key = (q) => q.desiredDate || q.periodFrom || q.createdAt;
+  const jobs = inqAll.filter((q) => q.customerId === c.id && ['open', 'waiting'].includes(q.stage)).sort((a, b) => key(a).localeCompare(key(b)));
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const planned = apAll.filter((a) => a.status === 'planned' && a.date >= todayIso).sort((a, b) => a.date.localeCompare(b.date));
   rememberCustomer(c.id);
   const today = new Date();
   const drafts = docs.filter((d) => d.status === 'draft');
@@ -44,6 +51,18 @@ export async function render(el, { args, go }) {
       </div>
     </div>
 
+    <div class="card jobs-card" style="margin-top:12px">
+      <div class="card-title"><h3>Zakázky a poptávky</h3><button class="btn small primary" data-act="new-job">+ Nová zakázka</button></div>
+      ${planned.map((a) => html`<div class="kv"><span><b>${fmtDate(parseIso(a.date))}${a.time ? ` · ${a.time}` : a.block ? ` · ${a.block}` : ''}</b><br><span class="sub">domluveno – ${KIND_LABEL[a.kind] || 'návštěva'}${a.note ? ` · ${a.note}` : ''}</span></span><span class="tag ok">v plánu</span></div>`)}
+      ${jobs.map((q) => html`<div class="job-row" data-job="${q.id}">
+        <div class="job-head"><span class="main"><b>${KIND_LABEL[q.kind] || q.kind}</b> ${q.desiredDate ? html`<span class="tag">${fmtDate(parseIso(q.desiredDate))}</span>` : q.periodLabel ? html`<span class="tag">${q.periodLabel}</span>` : ''}${periodState(q) === 'brzy' ? html` <span class="tag warn">čas domluvit termín</span>` : periodState(q) === 'po' ? html` <span class="tag bad">termín už minul</span>` : ''}${q.stage === 'waiting' ? html` <span class="tag">čeká na odpověď</span>` : ''}${q.price ? html` <span class="tag">${fmtMoney(q.price)}</span>` : ''}
+          ${q.note ? html`<br><span class="sub" style="white-space:pre-wrap">${q.note}</span>` : ''}</span>
+          <button class="btn small" data-edit-job="${q.id}">Upravit</button></div>
+        ${photoStrip(q.photos, { small: true })}
+      </div>`)}
+      ${!planned.length && !jobs.length ? html`<p class="sub" style="margin:0">Nic domluveného. Zakázku na později (např. vložka na jaro i s fotkami) přidáš tlačítkem nahoře.</p>` : ''}
+    </div>
+
     <h2 style="margin:20px 0 10px">Objekty a komíny</h2>
     ${(c.objects || []).map((o) => objectCard(c, o, everyone, today))}
 
@@ -67,6 +86,16 @@ export async function render(el, { args, go }) {
   `);
 
   wireDrafts(el, drafts, dNames, () => render(el, { args, go }));
+  const reload = () => render(el, { args, go });
+  el.querySelector('[data-act="new-job"]').addEventListener('click', async () => {
+    const { newInquiry } = await import('./poptavky.js');
+    await newInquiry(reload, go, { customer: c, kind: 'ostatni' });
+  });
+  el.querySelectorAll('[data-edit-job]').forEach((b) => b.addEventListener('click', async () => {
+    const { newInquiry } = await import('./poptavky.js');
+    await newInquiry(reload, go, { existing: jobs.find((q) => q.id === b.dataset.editJob) });
+  }));
+  wirePhotoClicks(el.querySelector('.jobs-card'), (img) => jobs.find((q) => q.id === img.closest('[data-job]')?.dataset.job)?.photos);
   const note = el.querySelector('#note');
   note.addEventListener('change', async () => { c.note = note.value.trim(); await saveCustomer(c); toast('Poznámka uložena'); });
   el.querySelectorAll('[data-phview]').forEach((img) => img.addEventListener('click', () => modal({ title: img.alt, body: `<img src="${img.src}" alt="" style="width:100%;max-height:70vh;object-fit:contain;border-radius:8px">` })));

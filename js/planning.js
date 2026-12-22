@@ -6,7 +6,7 @@ import { isoDate, parseIso } from './ui.js';
 
 export const BLOCKS = ['8–10', '10–12', '12–14', '14–16', '16–18'];
 export const PREFS = ['dopoledne', 'odpoledne', 'kdykoli', 'od 14:00', 'po 16:00'];
-export const KIND_LABEL = { kontrola: 'Kontrola a čištění', revize: 'Revize', frezovani: 'Frézování', ostatni: 'Ostatní práce' };
+export const KIND_LABEL = { kontrola: 'Kontrola a čištění', revize: 'Revize', frezovani: 'Frézování', vlozkovani: 'Vložkování', oprava: 'Oprava / přestavba komína', ostatni: 'Ostatní práce' };
 export const TRIP_TYPES = { obec: 'Den v obci', okruzni: 'Okružní výjezd' };
 
 const trial = () => !!settings().rezim.zkusebni;
@@ -48,7 +48,9 @@ export async function createInquiry(data) {
 
 export async function listInquiries(stages) {
   const items = await all('inquiries');
-  return items.filter((q) => stages.includes(q.stage)).sort((a, b) => (a.desiredDate || a.createdAt).localeCompare(b.desiredDate || b.createdAt));
+  // co je nejdřív na řadě: přesné datum, začátek období (jaro 2027…), jinak podle založení
+  const key = (q) => q.desiredDate || q.periodFrom || q.createdAt;
+  return items.filter((q) => stages.includes(q.stage)).sort((a, b) => key(a).localeCompare(key(b)));
 }
 
 export const updateInquiry = async (id, patch) => { const q = await get('inquiries', id); const n = { ...q, ...patch }; await put('inquiries', n); return n; };

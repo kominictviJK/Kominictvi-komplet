@@ -10,9 +10,10 @@ import {
   KIND_LABEL, PREFS, TRIP_TYPES, appointmentsBetween, addDays,
 } from '../planning.js';
 import { pickTermin } from '../termin.js';
+import { PERIOD_TYPES, SEASONS, MONTHS, periodRange, defaultYear, periodState, periodLabel, shrinkPhoto, photoStrip, wirePhotoClicks } from '../zakazky.js';
 import { smsQueue } from '../smsqueue.js';
 import { fill, dayPhrase, blockPhrase } from '../texts.js';
-import { html, icon, toast, modal, isoDate, parseIso, fmtDayLong, fmtDateShort, fmtPhone, monthName, monthShort } from '../ui.js';
+import { html, icon, toast, modal, isoDate, parseIso, fmtDayLong, fmtDateShort, fmtPhone, fmtMoney, monthName, monthShort } from '../ui.js';
 
 const state = { tab: 'poptavky', kind: 'vse', selected: new Set() };
 const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -156,10 +157,12 @@ async function tabOpen(box, open, customers, rerender) {
             <span class="main">
               <span class="title">${displayName(c)} ${c.isNew ? html`<span class="tag new">NOVÝ</span>` : html`<span class="tag">stálý</span>`}</span>
               <span class="meta">${o.address.street}, ${o.address.city} · ${KIND_LABEL[q.kind] || q.kind}</span>
-              <span class="meta">${q.prefer ? html`<span class="tag">Hodí se: ${q.prefer}</span>` : ''}${q.desiredDate ? html`<span class="tag">chce ${fmtDateShort(parseIso(q.desiredDate))}</span>` : ''}${q.note ? ` ${q.note}` : ''}</span>
+              <span class="meta">${periodState(q) === 'brzy' ? html`<span class="tag warn">čas domluvit termín</span>` : periodState(q) === 'po' ? html`<span class="tag bad">termín už minul</span>` : ''}${q.desiredDate ? html`<span class="tag">chce ${fmtDateShort(parseIso(q.desiredDate))}</span>` : q.periodLabel ? html`<span class="tag">${q.periodLabel}</span>` : ''}${q.prefer ? html`<span class="tag">Hodí se: ${q.prefer}</span>` : ''}${q.price ? html`<span class="tag">${fmtMoney(q.price)}</span>` : ''}${q.note ? ` ${q.note}` : ''}</span>
+              ${photoStrip(q.photos, { small: true })}
             </span>
             <span style="display:flex;flex-direction:column;gap:6px;align-items:flex-end">
               <button class="btn small primary" data-plan="${q.id}">Naplánovat</button>
+              <button class="btn small" data-edit="${q.id}">Upravit</button>
               <button class="btn small" data-drop="${q.id}">Smazat</button>
             </span></div>`;
         })}</div>` : html`<div class="card empty">Žádné otevřené poptávky. Novou přidáš tlačítkem nahoře.</div>`}
@@ -185,6 +188,11 @@ async function tabOpen(box, open, customers, rerender) {
     await offerConfirmation(a, c);
     rerender();
   }));
+  box.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', async () => {
+    const q = await get('inquiries', b.dataset.edit);
+    await newInquiry(rerender, null, { existing: q });
+  }));
+  wirePhotoClicks(box, (img) => items.find((q) => q.id === img.closest('.row')?.querySelector('[data-edit]')?.dataset.edit)?.photos);
   box.querySelectorAll('[data-drop]').forEach((b) => b.addEventListener('click', async () => {
     const ok = await modal({ title: 'Smazat poptávku?', actions: [{ label: 'Zrušit', value: false }, { label: 'Smazat', value: true, kind: 'danger' }] });
     if (ok) { await updateInquiry(b.dataset.drop, { stage: 'lost' }); rerender(); }
@@ -270,11 +278,16 @@ async function newTrip(done) {
   done();
 }
 
-// Nová poptávka: existující zákazník (hledání) nebo nový
-async function newInquiry(done, go, preset = {}) {
+// Nová poptávka / zakázka: existující zákazník (hledání) nebo nový; s preset.existing = úprava uložené poptávky
+export async function newInquiry(done, go, preset = {}) {
   const customers = await listCustomers();
-  const st = { q: '', customer: null, objectId: null, kind: 'kontrola', prefer: '', note: '', desiredDate: '', newCustomer: null, ...preset };
-  if (st.customer) st.objectId = st.customer.objects.find((o) => !preset.newCustomer?.city || norm(o.address.city) === norm(preset.newCustomer.city))?.id || st.customer.objects[0]?.id;
+  const ex = preset.existing || null;
+  const st = { q: '', customer: null, objectId: null, kind: 'kontrola', prefer: '', note: '', newCustomer: null, price: '', photos: [], period: null, ...preset };
+  if (ex) {
+    Object.assign(st, { customer: customers.find((c) => c.id === ex.customerId) || (await get('customers', ex.customerId)), objectId: ex.objectId, kind: ex.kind, prefer: ex.prefer || '', note: ex.note || '', price: ex.price || '', photos: [...(ex.photos || [])] });
+    st.period = ex.period || (ex.desiredDate ? { type: 'date', date: ex.desiredDate } : null);
+  } else if (preset.desiredDate) st.period = { type: 'date', date: preset.desiredDate };
+  if (st.customer && !st.objectId) st.objectId = st.customer.objects.find((o) => !preset.newCustomer?.city || norm(o.address.city) === norm(preset.newCustomer.city))?.id || st.customer.objects[0]?.id;
   if (!KIND_LABEL[st.kind]) st.kind = Object.keys(KIND_LABEL).includes('ostatni') ? 'ostatni' : 'kontrola';
   let resolveDone;
   const finished = new Promise((r) => { resolveDone = r; });
@@ -286,11 +299,14 @@ async function newInquiry(done, go, preset = {}) {
     const byAddr = nc.street && nc.city ? customers.filter((c) => c.objects.some((o) => norm(o.address.street) === norm(nc.street) && norm(o.address.city) === norm(nc.city))) : [];
     return [...new Set([...findDuplicates(cand, customers), ...byAddr])].slice(0, 3);
   })() : [];
+  const thisYear = new Date().getFullYear();
   const draw = () => {
     const found = st.q.length >= 2 ? customers.filter((c) => matches(c, st.q)).slice(0, 6) : [];
-    root.innerHTML = String(html`<div class="modal-back"><div class="modal wide" role="dialog" aria-modal="true" aria-label="Nová poptávka">
-      <h2>Nová poptávka</h2>
-      ${st.customer ? html`<div class="card" style="padding:10px 14px;display:flex;justify-content:space-between;align-items:center"><b>${displayName(st.customer)}</b><button class="btn small" data-clear>Změnit</button></div>
+    const pt = st.period?.type || '';
+    const range = periodRange(st.period);
+    root.innerHTML = String(html`<div class="modal-back"><div class="modal wide" role="dialog" aria-modal="true" aria-label="${ex ? 'Upravit zakázku' : 'Nová poptávka'}">
+      <h2>${ex ? 'Upravit poptávku / zakázku' : 'Nová poptávka / zakázka'}</h2>
+      ${st.customer ? html`<div class="card" style="padding:10px 14px;display:flex;justify-content:space-between;align-items:center"><b>${displayName(st.customer)}</b>${ex ? '' : html`<button class="btn small" data-clear>Změnit</button>`}</div>
         ${st.customer.objects.length > 1 ? html`<div class="chips">${st.customer.objects.map((o) => html`<button class="chip ${st.objectId === o.id ? 'on' : ''}" data-obj="${o.id}">${o.address.street}</button>`)}</div>` : ''}`
       : html`<label class="search">${icon('search')}<input id="nq-q" value="${st.q}" placeholder="Hledej zákazníka – jméno, obec, telefon…" autocomplete="off"></label>
         ${found.map((c) => html`<button class="row pick" data-pick="${c.id}"><span class="main"><span class="title">${displayName(c)}</span><span class="meta">${c.objects[0]?.address.street}, ${c.objects[0]?.address.city}</span></span></button>`)}
@@ -299,15 +315,49 @@ async function newInquiry(done, go, preset = {}) {
         <a class="btn soft" href="#zakaznik-novy" data-newc>+ Nový zákazník (formulář)</a>`}
       ${st.original ? html`<details class="sub"><summary>Původní zpráva</summary><p style="white-space:pre-wrap">${st.original.slice(0, 1500)}</p></details>` : ''}
       <div class="field"><span>Co chce</span><div class="chips">${Object.entries(KIND_LABEL).map(([k, l]) => html`<button class="chip ${st.kind === k ? 'on' : ''}" data-k="${k}">${l}</button>`)}</div></div>
-      <div class="field"><span>Kdy se mu hodí</span><div class="chips">${PREFS.map((p) => html`<button class="chip ${st.prefer === p ? 'on' : ''}" data-p="${p}">${p}</button>`)}</div></div>
-      <div class="grid c2"><label class="field"><span>Chce termín (nepovinné)</span><input class="input" type="date" id="nq-date" value="${st.desiredDate}"></label>
-      <label class="field"><span>Poznámka</span><input class="input" id="nq-note" value="${st.note}" placeholder="např. jen po 16:00, volat manželce"></label></div>
-      <div class="actions"><button class="btn" data-cancel>Zrušit</button><button class="btn primary" data-save ${st.customer ? '' : 'disabled'}>Uložit poptávku</button></div>
+      <div class="field"><span>Kdy přibližně</span>
+        <div class="chips">${PERIOD_TYPES.map(([k, l]) => html`<button class="chip ${pt === k ? 'on' : ''}" data-pt="${k}">${l}</button>`)}</div>
+        ${SEASONS[pt] || pt === 'month' ? html`<div class="chips" style="margin-top:8px">
+          ${pt === 'month' ? html`<select class="input" id="nq-month" style="width:auto">${MONTHS.map((m, i) => html`<option value="${i + 1}" ${Number(st.period.month) === i + 1 ? 'selected' : ''}>${m}</option>`)}</select>` : ''}
+          ${[thisYear, thisYear + 1, thisYear + 2].map((y) => html`<button class="chip ${Number(st.period.year) === y ? 'on' : ''}" data-year="${y}">${SEASONS[pt] && pt === 'zima' ? `${y}/${String(y + 1).slice(2)}` : y}</button>`)}
+          ${SEASONS[pt] ? html`<span class="sub" style="align-self:center">${SEASONS[pt].hint}</span>` : ''}</div>` : ''}
+        ${pt === 'date' ? html`<input class="input" type="date" id="nq-date" value="${st.period.date || ''}" style="margin-top:8px;max-width:220px">` : ''}
+        ${range ? html`<span class="sub">Uloží se: <b>${range.label}</b>${pt !== 'date' && pt !== 'asap' ? ' · měsíc předem se ukáže „čas domluvit termín“' : ''}</span>` : ''}
+      </div>
+      <div class="field"><span>Kdy se mu hodí (den)</span><div class="chips">${PREFS.map((p) => html`<button class="chip ${st.prefer === p ? 'on' : ''}" data-p="${p}">${p}</button>`)}</div></div>
+      <div class="grid c2" style="grid-template-columns:minmax(0,2fr) minmax(0,1fr)">
+        <label class="field"><span>Popis / poznámka</span><textarea class="input" id="nq-note" rows="3" placeholder="např. vložka nerez 150 mm, 9 m, kouřovod 2 kolena; volat manželce">${st.note}</textarea></label>
+        <label class="field"><span>Domluvená cena (nepovinné)</span><input class="input" id="nq-price" inputmode="numeric" value="${st.price}" placeholder="Kč"></label>
+      </div>
+      <div class="field"><span>Fotodokumentace</span>
+        <div class="row-btns" style="max-width:420px">
+          <label class="btn soft">Vyfotit<input type="file" accept="image/*" capture="environment" id="nq-cam" hidden></label>
+          <label class="btn soft">Z Fotek<input type="file" accept="image/*" multiple id="nq-img" hidden></label>
+        </div>
+        ${photoStrip(st.photos, { remove: true })}
+      </div>
+      <div class="actions"><button class="btn" data-cancel>Zrušit</button><button class="btn primary" data-save ${st.customer ? '' : 'disabled'}>${ex ? 'Uložit změny' : 'Uložit'}</button></div>
     </div></div>`);
     const q = root.querySelector('#nq-q');
     if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); q.addEventListener('input', () => { st.q = q.value; draw(); }); }
-    root.querySelector('#nq-date').addEventListener('change', (e) => { st.desiredDate = e.target.value; });
     root.querySelector('#nq-note').addEventListener('input', (e) => { st.note = e.target.value; });
+    root.querySelector('#nq-price').addEventListener('input', (e) => { st.price = e.target.value.replace(/[^\d]/g, ''); });
+    root.querySelector('#nq-date')?.addEventListener('change', (e) => { st.period = { type: 'date', date: e.target.value }; draw(); });
+    root.querySelector('#nq-month')?.addEventListener('change', (e) => { const m = Number(e.target.value); st.period = { type: 'month', month: m, year: defaultYear('month', m) }; draw(); });
+    root.querySelectorAll('[data-pt]').forEach((b) => b.addEventListener('click', () => {
+      const t = b.dataset.pt;
+      if (st.period?.type === t) st.period = null;
+      else if (t === 'month') { const m = new Date().getMonth() + 2 > 12 ? 1 : new Date().getMonth() + 2; st.period = { type: 'month', month: m, year: defaultYear('month', m) }; }
+      else if (t === 'date') st.period = { type: 'date', date: '' };
+      else st.period = { type: t, year: SEASONS[t] ? defaultYear(t) : undefined };
+      draw();
+    }));
+    root.querySelectorAll('[data-year]').forEach((b) => b.addEventListener('click', () => { st.period = { ...st.period, year: Number(b.dataset.year) }; draw(); }));
+    const addPhotos = async (e) => { for (const f of e.target.files || []) st.photos.push(await shrinkPhoto(f)); draw(); };
+    root.querySelector('#nq-cam').addEventListener('change', addPhotos);
+    root.querySelector('#nq-img').addEventListener('change', addPhotos);
+    root.querySelectorAll('[data-rm-photo]').forEach((b) => b.addEventListener('click', () => { st.photos.splice(Number(b.dataset.rmPhoto), 1); draw(); }));
+    wirePhotoClicks(root, () => st.photos);
     root.querySelectorAll('[data-pick]').forEach((b) => b.addEventListener('click', () => { st.customer = customers.find((c) => c.id === b.dataset.pick); st.objectId = st.customer.objects[0]?.id; draw(); }));
     root.querySelector('[data-clear]')?.addEventListener('click', () => { st.customer = null; draw(); });
     root.querySelectorAll('[data-obj]').forEach((b) => b.addEventListener('click', () => { st.objectId = b.dataset.obj; draw(); }));
@@ -325,16 +375,27 @@ async function newInquiry(done, go, preset = {}) {
     });
     root.querySelector('[data-cancel]').addEventListener('click', () => { root.innerHTML = ''; resolveDone(false); });
     root.querySelector('[data-save]').addEventListener('click', async () => {
-      const busy = await openWork(st.customer.id);
-      if (busy.length) {
-        const ok = await modal({ title: 'Tenhle zákazník už něco má', body: String(html`<p><b>${displayName(st.customer)}</b>:</p><ul>${busy.map((x) => html`<li>${x}</li>`)}</ul><p>Opravdu založit další poptávku?</p>`), actions: [{ label: 'Zpět', value: false }, { label: 'Přesto uložit', value: true, kind: 'primary' }] });
-        if (!ok) { draw(); return; }
+      if (!ex) {
+        const busy = await openWork(st.customer.id);
+        if (busy.length) {
+          const ok = await modal({ title: 'Tenhle zákazník už něco má', body: String(html`<p><b>${displayName(st.customer)}</b>:</p><ul>${busy.map((x) => html`<li>${x}</li>`)}</ul><p>Opravdu založit další poptávku?</p>`), actions: [{ label: 'Zpět', value: false }, { label: 'Přesto uložit', value: true, kind: 'primary' }] });
+          if (!ok) { draw(); return; }
+        }
       }
-      await createInquiry({ customerId: st.customer.id, objectId: st.objectId, kind: st.kind, prefer: st.prefer, note: st.note, desiredDate: st.desiredDate, stage: 'open' });
+      const r = periodRange(st.period);
+      const data = {
+        customerId: st.customer.id, objectId: st.objectId, kind: st.kind, prefer: st.prefer, note: st.note.trim(),
+        price: st.price ? Number(st.price) : '', photos: st.photos,
+        period: st.period?.type === 'date' ? null : (st.period || null),
+        desiredDate: st.period?.type === 'date' ? st.period.date || '' : '',
+        periodFrom: r && st.period?.type !== 'date' ? r.from : '', periodTo: r && st.period?.type !== 'date' ? r.to : '', periodLabel: r && st.period?.type !== 'date' ? r.label : '',
+      };
+      if (ex) await updateInquiry(ex.id, data);
+      else await createInquiry({ ...data, stage: 'open' });
       root.innerHTML = '';
-      toast('Poptávka uložena');
+      toast(ex ? 'Uloženo' : 'Poptávka uložena');
       state.tab = 'poptavky';
-      done();
+      done?.();
       resolveDone(true);
     });
   };

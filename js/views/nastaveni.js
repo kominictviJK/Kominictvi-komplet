@@ -304,7 +304,7 @@ async function renderData(box, s, rerender) {
     const ok = await modal({
       title: 'Přepnout na ostrý provoz',
       body: String(html`<p>Smažou se <b>všechny zkoušky</b>: ukázkoví zákazníci, zkušební návštěvy, zprávy, faktury, nabídky, náklady, plány a koš. Číslování začne od 1 – první zpráva v lednu bude <b>1/1/2027</b>.</p>
-        ${own.length ? html`<label class="chip" style="margin:6px 0"><input type="checkbox" id="gl-keep" checked> Ponechat zákazníky, které jsem zadal sám (${own.length})</label><p class="sub" style="margin-top:4px">Pokud jsi na nich zkoušel zprávy, zkontroluj u nich v kartě datum poslední kontroly.</p>` : ''}
+        ${own.length ? html`<label class="chip" style="margin:6px 0"><input type="checkbox" id="gl-keep" checked> Ponechat zákazníky, které jsem zadal sám (${own.length}) – i s jejich zakázkami a domluvenými termíny</label><p class="sub" style="margin-top:4px">Pokud jsi na nich zkoušel zprávy, zkontroluj u nich v kartě datum poslední kontroly.</p>` : ''}
         <div class="kv-list">${checks.map(([l, done]) => html`<div class="kv"><span>${l}</span><span class="tag ${done ? 'ok' : 'warn'}">${done ? 'hotovo' : 'chybí – doplníš i později'}</span></div>`)}</div>
         ${early ? html`<p class="note-box" style="margin-top:10px">Je teprve ${fmtDate(new Date())}. Doporučuju přepnout až těsně před 1. 1. 2027 – dokumenty vystavené v prosinci by měly prosincová čísla.</p>` : ''}
         <label class="field" style="margin-top:10px"><span>Pro potvrzení napiš OSTRÝ</span><input class="input" id="gl-confirm" autocomplete="off" autocapitalize="characters"></label>`),
