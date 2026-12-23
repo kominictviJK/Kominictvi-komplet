@@ -128,6 +128,9 @@ function chimneyDoc(k) {
 }
 
 export async function fillDemo(today = new Date()) {
+  // pojistka: v ostrém provozu se ukázková data nikdy nevloží
+  const { settings } = await import('./settings.js');
+  if (!settings().rezim?.zkusebni) throw new Error('Ukázková data jdou jen ve zkušebním režimu');
   seed = 20261117;
   const T0 = new Date(today); T0.setHours(0, 0, 0, 0);
   const start = addDays(T0, -183);
