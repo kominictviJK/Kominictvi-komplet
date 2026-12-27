@@ -68,11 +68,13 @@ export async function render(el, { args, go }) {
     const v = await modal({ title: 'Přidat', body: '<p class="sub" style="margin-top:0">Co chceš přidat?</p>', actions: [
       { label: 'Novou poptávku (napsat)', value: 'new', kind: 'primary' },
       ...(hasAi() ? [{ label: 'Poptávku ze zprávy nebo screenshotu', value: 'ai' }] : []),
+      { label: 'Nového zákazníka', value: 'customer' },
       { label: 'Cenovou nabídku', value: 'offer' },
       { label: 'Výjezd do obcí', value: 'trip' },
     ] });
     if (v === 'new') newInquiry(rerender, go);
     else if (v === 'ai') fromMessage(rerender, go);
+    else if (v === 'customer') go('zakaznik/novy');
     else if (v === 'offer') go('nabidka/nova');
     else if (v === 'trip') newTrip(rerender);
   });

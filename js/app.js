@@ -78,7 +78,8 @@ function renderNav(activeId) {
 async function renderView() {
   const { id, args } = parseRoute();
   const entry = ALL.find((m) => m.id === id) || MENU[0];
-  renderNav(entry.parent || entry.id);
+  // nový zákazník se zakládá z Poptávek → Přidat, proto svítí Poptávky
+  renderNav(id === 'zakaznik' && args[0] === 'novy' ? 'poptavky' : entry.parent || entry.id);
   const el = document.getElementById('view');
   try {
     await entry.view.render(el, { args, entry, go });

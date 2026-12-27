@@ -47,7 +47,7 @@ function draw(el, editId, go) {
   const isPerson = d.type === 'osoba';
   el.innerHTML = String(html`
     <div class="page-head">
-      <a class="btn small" href="${editId ? `#karta-${editId}` : '#zakaznici'}" data-act="cancel">‹ Zpět</a>
+      <a class="btn small" href="${editId ? `#karta-${editId}` : '#poptavky'}" data-act="cancel">‹ Zpět</a>
       <h1>${editId ? `Upravit: ${displayName(d)}` : 'Nový zákazník'}</h1>
       <span class="grow"></span>
       <button class="btn primary" data-act="save">Uložit</button>

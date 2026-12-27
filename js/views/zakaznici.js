@@ -33,7 +33,6 @@ export async function render(el, { args }) {
         <button class="${state.view === 'seznam' ? 'on' : ''}" data-view="seznam">Seznam</button>
         <button class="${state.view === 'strom' ? 'on' : ''}" data-view="strom">Okres → obec → ulice</button>
       </div>
-      <a class="btn primary" href="#zakaznik-novy">${icon('plus')} Nový zákazník</a>
     </div>
     <label class="search" style="margin-bottom:12px">${icon('search')}
       <input id="q" type="search" value="${state.q}" placeholder="Jméno, obec, ulice, telefon, spotřebič, číslo zprávy…" autocomplete="off" aria-label="Hledat zákazníka">
