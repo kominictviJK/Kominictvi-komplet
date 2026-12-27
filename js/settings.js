@@ -13,7 +13,7 @@ export const DEFAULTS = {
     dph: 'nejsem plátce DPH',
     telefon: '702 048 741',
     email: 'KominictviJK@gmail.com',
-    web: 'kominictvijk.cz',
+    web: 'www.kominictvijk.cz',
     ucet: '',
   },
   cenik: {
@@ -60,6 +60,12 @@ export async function loadSettings() {
   if (!done.includes('web-2026-12')) {
     if (!cache.firma.web) cache.firma.web = DEFAULTS.firma.web;
     cache.migrace = [...done, 'web-2026-12'];
+    await put('settings', { key: 'app', value: cache, updatedAt: new Date().toISOString() });
+  }
+  // jednorázově: web se píše s www
+  if (!(cache.migrace || []).includes('web-www')) {
+    if (!cache.firma.web || cache.firma.web === 'kominictvijk.cz') cache.firma.web = DEFAULTS.firma.web;
+    cache.migrace = [...(cache.migrace || []), 'web-www'];
     await put('settings', { key: 'app', value: cache, updatedAt: new Date().toISOString() });
   }
   // jednorázově: značka sjednocená s webem (Kominictví JK – Jan Klimesch); vlastní upravené texty se přepíšou taky

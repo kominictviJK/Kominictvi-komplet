@@ -34,7 +34,7 @@ const FIELDS = {
   firma: [
     ['firma.jmeno', 'Jméno a firma'], ['firma.znacka', 'Značka na dokumentech'], ['firma.adresa', 'Adresa'],
     ['firma.ico', 'IČO'], ['firma.dph', 'DPH'], ['firma.telefon', 'Telefon'], ['firma.email', 'E-mail'],
-    ['firma.web', 'Web', 'kominictvijk.cz'], ['firma.ucet', 'Číslo účtu', 'doplnit – podnikatelský účet od 1. 1. 2027'],
+    ['firma.web', 'Web', 'www.kominictvijk.cz'], ['firma.ucet', 'Číslo účtu', 'doplnit – podnikatelský účet od 1. 1. 2027'],
     ['firma.slogan', 'Slogan'], ['firma.opravneni', 'Oprávnění (na zprávě)'],
   ],
   cenik: [

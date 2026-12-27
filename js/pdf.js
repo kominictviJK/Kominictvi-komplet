@@ -228,7 +228,14 @@ function chimneyBlock(ctx, k, idx, total, stampImgs) {
   ctx.y = top + h + 6;
 }
 
-function stampAndSign(ctx, x, y, { stamp, sign, combined }, caption) {
+function stampAndSign(ctx, x, y, { stamp, sign, combined }, caption, { below = false, maxH = 78 } = {}) {
+  if (stamp && combined && below) {
+    // na dokladu: razítko celé pod částkou (nic nepřekrývá), popisek pod ním; vrací spodní okraj
+    const k = Math.min(150 / stamp.width, maxH / stamp.height), w = stamp.width * k, h = stamp.height * k;
+    ctx.image(stamp, x + 75 - w / 2, y, w, h);
+    if (caption) ctx.text(caption, x + 75 - ctx.width(caption, ctx.f.r, 7) / 2, y + h + 5, { size: 7, color: C.muted });
+    return y + h + 13;
+  }
   if (stamp && combined) {
     // razítko s podpisem vcelku (jak je na skenu) – podpis smí přesahovat nahoru i dolů
     const k = Math.min(150 / stamp.width, 92 / stamp.height), w = stamp.width * k, h = stamp.height * k;
@@ -303,8 +310,8 @@ function receipt(ctx, d, customer, s, payerSign, stampImgs, standalone) {
       ctx.text(`účet ${s.firma.ucet}`, qx + size + 8, top + 15, { size: 7.5, color: C.muted });
     }
   }
-  stampAndSign(ctx, W - M - 150, top + 2, stampImgs, `přijal: ${s.firma.jmeno.split('–')[0].trim()}`);
-  ctx.y = top + 62;
+  const bottom = stampAndSign(ctx, W - M - 150, top + 8, stampImgs, `přijal: ${s.firma.jmeno.split('–')[0].trim()}`, { below: true });
+  ctx.y = Math.max(top + 62, bottom || 0);
 }
 
 // Příloha: fotodokumentace (6 fotek na stranu, se štítkem a poznámkou)
@@ -432,7 +439,9 @@ function reportBody(ctx, d, customer, object, s, imgs, { breakFindings = false, 
   const same = d.chimneys.every((k) => k.conclusion === d.chimneys[0].conclusion);
   ctx.block(() => {
     ctx.y += 4;
-    const top = ctx.y, h = same ? (compact ? 80 : 92) : 46 + d.chimneys.length * 15;
+    const top = ctx.y, h0 = same ? (compact ? 80 : 92) : 46 + d.chimneys.length * 15;
+    // razítko s podpisem vcelku: pod nápisem, celé uvnitř rámečku (rámeček se případně trochu zvětší)
+    const h = imgs.combined && imgs.stamp ? Math.max(h0, 22 + 64 + 8) : h0;
     ctx.rect(M, top, full, h, { color: C.soft });
     ctx.text('ZÁVĚR', M + 14, top + 9, { font: ctx.f.h, size: 11, color: C.bronze });
     ctx.text('Spalinová cesta z hlediska bezpečného provozu:', M + 14, top + 24, { font: ctx.f.s, size: 9.5 });
@@ -449,7 +458,8 @@ function reportBody(ctx, d, customer, object, s, imgs, { breakFindings = false, 
       d.chimneys.forEach((k, i) => { ctx.text(`${i + 1}. komín – ${(CONCL_ALL.find(([v]) => v === k.conclusion) || [, '—'])[1]}`, M + 14, y, { font: ctx.f.h, size: 11 }); y += 15; });
     }
     ctx.text('Podpis a razítko oprávněné osoby:', W - M - 165, top + 9, { font: ctx.f.s, size: 8.5 });
-    stampAndSign(ctx, W - M - 160, top + 22, imgs, '');
+    if (imgs.combined && imgs.stamp) stampAndSign(ctx, W - M - 160, top + 22, imgs, '', { below: true, maxH: 64 });
+    else stampAndSign(ctx, W - M - 160, top + 22, imgs, '');
     ctx.y = top + h + 6;
   }, 20);
 
