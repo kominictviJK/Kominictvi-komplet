@@ -13,7 +13,7 @@ export const DEFAULTS = {
     dph: 'nejsem plátce DPH',
     telefon: '702 048 741',
     email: 'KominictviJK@gmail.com',
-    web: '',
+    web: 'kominictvijk.cz',
     ucet: '',
   },
   cenik: {
@@ -55,6 +55,13 @@ let cache = null;
 export async function loadSettings() {
   const rec = await get('settings', 'app');
   cache = deepMerge(structuredClone(DEFAULTS), rec?.value || {});
+  // jednorázové doplnění: web kominictvijk.cz běží od 27. 12. 2026 (prázdné pole z dřívějška se vyplní, ruční změna zůstane)
+  const done = cache.migrace || [];
+  if (!done.includes('web-2026-12')) {
+    if (!cache.firma.web) cache.firma.web = DEFAULTS.firma.web;
+    cache.migrace = [...done, 'web-2026-12'];
+    await put('settings', { key: 'app', value: cache, updatedAt: new Date().toISOString() });
+  }
   applyCatalog(cache.katalog);
   return cache;
 }
