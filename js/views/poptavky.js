@@ -1,6 +1,6 @@
-// Poptávky a zakázky – přehled nahoře + Oslovit · Čeká na odpověď · Zakázky · Cenové nabídky · Výjezdy
+// Poptávky – dvě dráhy: Kontroly a čištění (Oslovit → Čeká → Domluvit termín) a Práce a nabídky (poptávka → nabídka → domluveno → naplánováno) + Výjezdy
 import { all, get, put, del } from '../db.js';
-import { displayName, matches, listCustomers, saveCustomer, emptyCustomer, norm, findDuplicates } from '../customers.js';
+import { displayName, salutation, matches, listCustomers, saveCustomer, emptyCustomer, norm, findDuplicates } from '../customers.js';
 import { hasAi, readInquiry } from '../ai.js';
 import { pending } from '../sync.js';
 import { photoData } from './finance.js';
@@ -16,68 +16,109 @@ import { smsQueue } from '../smsqueue.js';
 import { fill, dayPhrase, blockPhrase } from '../texts.js';
 import { html, icon, toast, modal, isoDate, parseIso, fmtDayLong, fmtDateShort, fmtPhone, fmtMoney, monthName, monthShort } from '../ui.js';
 
-const state = { tab: 'zakazky', kind: 'vse', ofilter: 'aktivni', selected: new Set() };
+const state = { tab: 'kontroly', ktab: null, ofilter: 'aktivni', selected: new Set(), ksel: new Set() };
 const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
 
 export async function render(el, { args, go }) {
-  if (args[0]) state.tab = args[0] === 'poptavky' ? 'zakazky' : args[0];
+  if (args[0]) {
+    const a = args[0];
+    if (['oslovit', 'ceka', 'domluvit'].includes(a)) { state.tab = 'kontroly'; state.ktab = a; }
+    else if (a === 'poptavky' || a === 'kontroly') state.tab = 'kontroly';
+    else if (a === 'zakazky' || a === 'prace') state.tab = 'prace';
+    else state.tab = a;
+  }
   const today = isoDate(new Date());
-  const [cands, waiting, open, offers, trips, appts, mails] = await Promise.all([
-    contactCandidates(), listInquiries(['waiting']), listInquiries(['open']), all('offers'),
-    upcomingTrips(), appointmentsBetween(today, addDays(today, 60)), pending('mail'),
+  await ensureOfferJobs();
+  const [cands, waiting, open, done, offers, trips, appts, mails] = await Promise.all([
+    contactCandidates(), listInquiries(['waiting']), listInquiries(['open']), listInquiries(['done']), all('offers'),
+    upcomingTrips(), appointmentsBetween(today, addDays(today, 120)), pending('mail'),
   ]);
   const customers = new Map((await all('customers')).map((c) => [c.id, c]));
   const offerById = new Map(offers.map((o) => [o.id, o]));
-  const sentOffers = offers.filter((o) => o.status === 'sent');
-  const jobs = splitJobs(open, offerById);
-  const days = dayList(trips, appts, customers);
-  const draftOffers = offers.filter((o) => o.status === 'draft');
-  const nextDay = days[0];
+  const apById = new Map(appts.map((a) => [a.id, a]));
+  const toSchedule = open.filter((q) => q.kind === 'kontrola');
+  const work = workSteps(open.filter((q) => q.kind !== 'kontrola'), done.filter((q) => q.kind !== 'kontrola'), offerById, apById);
+  const days = dayList(trips, appts.filter((a) => a.date <= addDays(today, 60)), customers);
+  const ctx = { customers, offerById, apById, days, today, go };
+  if (!state.ktab) state.ktab = toSchedule.length ? 'domluvit' : waiting.length ? 'ceka' : 'oslovit';
+  const workOpen = work.poptavka.length + work.nabidka.length + work.domluveno.length;
+  const waitOffers = work.nabidka.filter((q) => offerById.get(q.offerId)?.status === 'sent').length;
   const tiles = [
-    ['oslovit', 'Oslovit', cands.length, 'lhůta končí do 3 měsíců'],
-    ['ceka', 'Čeká na odpověď', waiting.length + sentOffers.length, [waiting.length ? `${waiting.length} ${plural(waiting.length, 'pozvánka', 'pozvánky', 'pozvánek')}` : '', sentOffers.length ? `${sentOffers.length} ${plural(sentOffers.length, 'nabídka', 'nabídky', 'nabídek')}` : ''].filter(Boolean).join(' · ') || 'nikdo'],
-    ['zakazky', 'Zakázky', open.length, jobs.now.length ? `${jobs.now.length} teď na řadě` : open.length ? 'nic nehoří' : 'žádné otevřené'],
-    ['nabidky', 'Cenové nabídky', draftOffers.length + sentOffers.length, [draftOffers.length ? `${draftOffers.length} ${plural(draftOffers.length, 'koncept', 'koncepty', 'konceptů')}` : '', sentOffers.length ? `${sentOffers.length} odesláno` : ''].filter(Boolean).join(' · ') || `${offers.length} celkem`],
-    ['vyjezdy', 'Výjezdy a dny', days.length, nextDay ? `nejbližší ${fmtDateShort(parseIso(nextDay.date))}` : 'nic domluveno'],
+    ['kontroly', 'Kontroly a čištění', toSchedule.length + waiting.length, [`${toSchedule.length} domluvit`, `${waiting.length} čeká`, `${cands.length} oslovit`].join(' · '), toSchedule.length > 0],
+    ['prace', 'Práce a nabídky', workOpen, [work.poptavka.length ? `${work.poptavka.length} nové` : '', work.nabidka.length ? `${work.nabidka.length} nabídky${waitOffers ? ` (${waitOffers} čeká)` : ''}` : '', work.domluveno.length ? `${work.domluveno.length} naplánovat` : '', work.naplanovano.length ? `${work.naplanovano.length} v plánu` : ''].filter(Boolean).join(' · ') || 'nic otevřeného', work.poptavka.length + work.domluveno.length > 0],
+    ['vyjezdy', 'Výjezdy a dny', days.length, days[0] ? `nejbližší ${fmtDayLong(parseIso(days[0].date)).toLowerCase()}` : 'nic domluveno', false],
   ];
+  const tabKey = state.tab === 'nabidky' ? 'prace' : state.tab;
   el.innerHTML = String(html`
     <div class="page-head">
-      <h1>Poptávky a zakázky</h1>
+      <h1>Poptávky</h1>
       <span class="grow"></span>
-      ${hasAi() ? html`<button class="btn soft" data-act="ai">${icon('mic')} Ze zprávy / hlasem</button>` : ''}
-      <button class="btn soft" data-act="offer">+ Cenová nabídka</button>
-      <button class="btn primary" data-act="new">${icon('plus')} Nová poptávka</button>
+      <button class="btn primary" data-act="add">${icon('plus')} Přidat</button>
     </div>
-    <div class="ptiles">${tiles.map(([k, l, n, sub]) => html`<button class="ptile ${state.tab === k ? 'on' : ''} ${k === 'zakazky' && jobs.now.length ? 'hot' : ''}" data-tab="${k}">
+    <div class="ptiles three">${tiles.map(([k, l, n, sub, hot]) => html`<button class="ptile ${tabKey === k ? 'on' : ''} ${hot ? 'hot' : ''}" data-tab="${k}">
       <span class="pt-label">${l}</span><span class="pt-big">${n}</span><span class="pt-sub">${sub}</span></button>`)}</div>
+    ${mails.length && state.tab !== 'vyjezdy' ? html`<div class="card" style="border-left:4px solid var(--gold);margin-bottom:12px">
+      <div class="card-title"><h3>Z e-mailu (${mails.length})</h3><span class="sub">zprávy z KominictviJK@gmail.com, které vypadají jako poptávka</span></div>
+      ${mails.slice(0, 8).map((m) => html`<div class="kv"><span>${fmtDateShort(parseIso(m.date))}</span><span style="flex-grow:1"><b>${m.parsed?.isMayorConfirmation ? 'Potvrzení termínu od obce' : m.title || '(bez předmětu)'}</b><br><small class="sub">${(m.from || '').replace(/<.*>/, '').trim()}${m.parsed?.note ? ` · ${m.parsed.note}` : ''}</small></span><button class="btn small primary" data-mail="${m.id}">Zpracovat</button><button class="btn small" data-mailno="${m.id}">Není poptávka</button></div>`)}
+    </div>` : ''}
     <div id="tab"></div>`);
   const rerender = () => render(el, { args: [], go });
+  ctx.rerender = rerender;
   el.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => { state.tab = b.dataset.tab; rerender(); }));
-  el.querySelector('[data-act="new"]').addEventListener('click', () => newInquiry(rerender, go));
-  el.querySelector('[data-act="offer"]').addEventListener('click', () => go('nabidka/nova'));
-  el.querySelector('[data-act="ai"]')?.addEventListener('click', () => fromMessage(rerender, go));
+  el.querySelector('[data-act="add"]').addEventListener('click', async () => {
+    const v = await modal({ title: 'Přidat', body: '<p class="sub" style="margin-top:0">Co chceš přidat?</p>', actions: [
+      { label: 'Novou poptávku (napsat)', value: 'new', kind: 'primary' },
+      ...(hasAi() ? [{ label: 'Poptávku ze zprávy nebo screenshotu', value: 'ai' }, { label: 'Poptávku hlasem', value: 'voice' }] : []),
+      { label: 'Cenovou nabídku', value: 'offer' },
+      { label: 'Výjezd do obcí', value: 'trip' },
+    ] });
+    if (v === 'new') newInquiry(rerender, go);
+    else if (v === 'ai' || v === 'voice') fromMessage(rerender, go, { voice: v === 'voice' });
+    else if (v === 'offer') go('nabidka/nova');
+    else if (v === 'trip') newTrip(rerender);
+  });
+  el.querySelectorAll('[data-mail]').forEach((b) => b.addEventListener('click', async () => {
+    const m = mails.find((x) => x.id === b.dataset.mail);
+    let parsed = m.parsed;
+    if (!parsed && hasAi()) { b.textContent = 'Čtu…'; try { parsed = await readInquiry({ text: `${m.title}\n${m.from}\n${m.text}` }); } catch (e) { toast(e.message); } }
+    const ok = await applyParsed(parsed || { note: m.title }, rerender, m.text);
+    if (ok) { await del('queue', m.id); rerender(); }
+  }));
+  el.querySelectorAll('[data-mailno]').forEach((b) => b.addEventListener('click', async () => { await del('queue', b.dataset.mailno); toast('Vyřazeno'); rerender(); }));
   const box = el.querySelector('#tab');
-  if (state.tab === 'oslovit') tabContact(box, cands, rerender);
-  else if (state.tab === 'ceka') tabWaiting(box, waiting, sentOffers, customers, rerender);
-  else if (state.tab === 'nabidky') tabOffers(box, offers, customers, go);
+  if (state.tab === 'nabidky') tabOffers(box, offers, customers, () => { state.tab = 'prace'; rerender(); });
   else if (state.tab === 'vyjezdy') tabTrips(box, days, rerender);
-  else { state.tab = 'zakazky'; await tabJobs(box, jobs, customers, offerById, mails, rerender, go); }
+  else if (state.tab === 'prace') tabWork(box, work, ctx, offers.length);
+  else { state.tab = 'kontroly'; tabChecks(box, { cands, waiting, toSchedule }, ctx); }
 }
 
 const plural = (n, one, few, many) => (n === 1 ? one : n > 1 && n < 5 ? few : many);
+const daysAgo = (d) => (d ? Math.floor((Date.now() - new Date(d).getTime()) / 86400000) : null);
+const NEEDS_OFFER = ['vlozkovani', 'oprava', 'ostatni'];
+const byWhen = (a, b) => (a.desiredDate || a.periodFrom || 'z').localeCompare(b.desiredDate || b.periodFrom || 'z');
 
-// Rozdělení otevřených zakázek: teď na řadě · čeká na odpověď k nabídce · později · bez termínu
-function splitJobs(open, offerById) {
-  const out = { now: [], offer: [], later: [], none: [] };
+// Starší nabídky bez zakázky (z dřívějška) dostanou svou zakázku, ať je všechno na jednom místě
+async function ensureOfferJobs() {
+  for (const o of await all('offers')) {
+    if (o.inquiryId || !['draft', 'sent'].includes(o.status)) continue;
+    const q = await createInquiry({ customerId: o.customerId, objectId: o.objectId, kind: 'ostatni', stage: 'open', note: o.subject || '', offerId: o.id, viaOffer: true, trial: o.trial });
+    await put('offers', { ...o, inquiryId: q.id });
+  }
+}
+
+// Práce (vše kromě kontrol) podle kroku: ① nová poptávka ② nabídka ③ domluveno – naplánovat ④ naplánováno
+function workSteps(open, done, offerById, apById) {
+  const out = { poptavka: [], nabidka: [], domluveno: [], naplanovano: [] };
   for (const q of open) {
     const of = q.offerId ? offerById.get(q.offerId) : null;
-    const ps = periodState(q);
-    if (of?.status === 'sent' && !q.offerAccepted) out.offer.push(q);
-    else if (ps || q.offerAccepted || of?.status === 'draft') out.now.push(q);
-    else if (q.desiredDate || q.periodFrom) out.later.push(q);
-    else if (q.kind === 'kontrola') out.now.push(q);
-    else out.none.push(q);
+    if (q.offerAccepted || (q.price && (!of || of.status === 'accepted'))) out.domluveno.push(q);
+    else if (of && ['draft', 'sent'].includes(of.status)) out.nabidka.push(q);
+    else out.poptavka.push(q);
   }
+  for (const q of done) { const a = q.appointmentId && apById.get(q.appointmentId); if (a && a.status === 'planned') out.naplanovano.push({ ...q, _ap: a }); }
+  out.poptavka.sort(byWhen); out.domluveno.sort(byWhen);
+  out.nabidka.sort((a, b) => (offerById.get(a.offerId)?.status || '').localeCompare(offerById.get(b.offerId)?.status || ''));
+  out.naplanovano.sort((a, b) => a._ap.date.localeCompare(b._ap.date));
   return out;
 }
 
@@ -89,6 +130,209 @@ function dayList(trips, appts, customers) {
   const list = [...days.values()].sort((a, b) => a.date.localeCompare(b.date));
   for (const d of list) d.cities = [...new Set([...(d.trip?.villages || []), ...d.appts.map((a) => customers.get(a.customerId)?.objects.find((o) => o.id === a.objectId)?.address.city).filter(Boolean)])];
   return list;
+}
+
+// Menu ⋯ – vedlejší akce v okně (✕ zavře, nic se nestane)
+async function moreMenu(title, items) {
+  const v = await modal({ title, actions: items.map((it, i) => ({ label: it.label, value: i, kind: it.kind || '' })) });
+  if (v != null) await items[v].run();
+}
+const custLink = (c) => html`<a class="title" href="#karta-${c.id}" style="color:inherit;text-decoration:none">${displayName(c)}</a>`;
+const objOf = (c, q) => c.objects.find((x) => x.id === q.objectId) || c.objects[0];
+const whenTags = (q) => html`${periodState(q) === 'brzy' ? html`<span class="tag warn">čas domluvit termín</span>` : periodState(q) === 'po' ? html`<span class="tag bad">termín už minul</span>` : ''}${q.desiredDate ? html`<span class="tag">chce ${fmtDateShort(parseIso(q.desiredDate))}</span>` : q.periodLabel ? html`<span class="tag">${q.periodLabel}</span>` : ''}${q.prefer ? html`<span class="tag">hodí se: ${q.prefer}</span>` : ''}`;
+
+async function planOne(q, ctx) {
+  const c = ctx.customers.get(q.customerId);
+  const sug = suggestDay(objOf(c, q)?.address.city, ctx.days);
+  const t = await pickTermin({ title: `Naplánovat – ${displayName(c)}`, date: q.desiredDate || sug?.date || '', prefer: q.prefer });
+  if (!t) return;
+  const a = await scheduleAppointment({ customerId: q.customerId, objectId: q.objectId, date: t.date, block: t.block, time: t.time, kind: q.kind, prefer: q.prefer, note: q.note, tripId: t.tripId || q.tripId, inquiryId: q.id });
+  await offerConfirmation(a, c);
+  ctx.rerender();
+}
+async function editJob(q, ctx) { await newInquiry(ctx.rerender, null, { existing: await get('inquiries', q.id) }); }
+async function dropJob(q, ctx, what = 'poptávku') {
+  const ok = await modal({ title: `Smazat ${what}?`, actions: [{ label: 'Zrušit', value: false }, { label: 'Smazat', value: true, kind: 'danger' }] });
+  if (ok) { await updateInquiry(q.id, { stage: 'lost' }); ctx.rerender(); }
+}
+
+// Nejbližší den, kdy už jede do té obce (výjezd nebo domluvené návštěvy)
+function suggestDay(city, days) {
+  if (!city) return null;
+  return days.find((d) => d.cities.includes(city)) || null;
+}
+
+// ---------- Kontroly a čištění: ① Oslovit → ② Čeká na odpověď → ③ Domluvit termín ----------
+function tabChecks(box, { cands, waiting, toSchedule }, ctx) {
+  const steps = [['oslovit', '① Oslovit', cands.length], ['ceka', '② Čeká na odpověď', waiting.length], ['domluvit', '③ Domluvit termín', toSchedule.length]];
+  box.innerHTML = String(html`<div class="seg" style="margin-bottom:12px">${steps.map(([k, l, n]) => html`<button class="${state.ktab === k ? 'on' : ''}" data-ktab="${k}">${l} <span class="count">${n}</span></button>`)}</div><div id="ktab"></div>`);
+  box.querySelectorAll('[data-ktab]').forEach((b) => b.addEventListener('click', () => { state.ktab = b.dataset.ktab; tabChecks(box, { cands, waiting, toSchedule }, ctx); }));
+  const inner = box.querySelector('#ktab');
+  if (state.ktab === 'oslovit') tabContact(inner, cands, ctx.rerender);
+  else if (state.ktab === 'ceka') tabWaiting(inner, waiting, ctx);
+  else tabSchedule(inner, toSchedule, ctx);
+}
+
+// ③ Domluvit termín – po obcích, výběr více lidí, návrh dne, kdy už tam jede
+function tabSchedule(box, list, ctx) {
+  if (!list.length) { box.innerHTML = String(html`<div class="card empty">Všechny kontroly mají termín. Nové přibudou z pozvánek (Potvrdil) nebo z poptávek.</div>`); return; }
+  const groups = new Map();
+  for (const q of list) { const c = ctx.customers.get(q.customerId); if (!c) continue; const city = objOf(c, q)?.address.city || 'bez obce'; if (!groups.has(city)) groups.set(city, []); groups.get(city).push(q); }
+  const sorted = [...groups].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0], 'cs'));
+  box.innerHTML = String(html`
+    <p class="sub" style="margin-top:0">Kontroly, které chtějí termín, seskupené po obcích. Zaškrtni víc lidí a naplánuj je najednou – aplikace nabídne den, kdy už do obce jedeš, a připraví potvrzovací SMS.</p>
+    ${sorted.map(([city, qs]) => {
+      const sug = suggestDay(city, ctx.days);
+      return html`<div class="card" style="margin-top:10px">
+        <div class="card-title">
+          <span><h3 style="display:inline">${city}</h3> <span class="sub">${qs.length} ${plural(qs.length, 'zákazník', 'zákazníci', 'zákazníků')}</span></span>
+          <span style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">${qs.length > 1 ? html`<button class="btn small" data-kall="${city}">Vybrat všechny</button>` : ''}<button class="btn small primary" data-kplan="${city}">Naplánovat vybrané</button></span>
+        </div>
+        ${sug ? html`<button class="sug-day" data-ksug="${city}">${icon('calendar')} Do obce ${city} jedeš <b>${fmtDayLong(parseIso(sug.date)).toLowerCase()}</b>${sug.trip ? ` (${TRIP_TYPES[sug.trip.type]})` : ` (${sug.appts.length} ${plural(sug.appts.length, 'návštěva', 'návštěvy', 'návštěv')})`} – přidat vybrané do tohoto dne ›</button>` : ''}
+        ${qs.map((q) => { const c = ctx.customers.get(q.customerId); const o = objOf(c, q); return html`<div class="row selrow">
+          <label class="selbox"><input type="checkbox" data-ksel="${q.id}" ${state.ksel.has(q.id) ? 'checked' : ''}></label>
+          <span class="main">${custLink(c)} ${c.isNew ? html`<span class="tag new">NOVÝ</span>` : ''}<span class="meta">${o.address.street} · ${(c.phones || [])[0] ? fmtPhone(c.phones[0]) : 'bez telefonu'}</span>
+            <span class="meta tags">${whenTags(q)}</span>${q.note ? html`<span class="meta note">${q.note}</span>` : ''}</span>
+          <span class="job-acts row-dir"><button class="btn small primary" data-kone="${q.id}">Naplánovat</button><button class="btn small more" data-kmore="${q.id}" aria-label="Další">⋯</button></span>
+        </div>`; })}
+      </div>`;
+    })}`);
+  const byId = new Map(list.map((q) => [q.id, q]));
+  box.querySelectorAll('[data-ksel]').forEach((c) => c.addEventListener('change', () => { if (c.checked) state.ksel.add(c.dataset.ksel); else state.ksel.delete(c.dataset.ksel); }));
+  box.querySelectorAll('[data-kall]').forEach((b) => b.addEventListener('click', () => {
+    groups.get(b.dataset.kall).forEach((q) => state.ksel.add(q.id));
+    box.querySelectorAll('[data-ksel]').forEach((c) => { c.checked = state.ksel.has(c.dataset.ksel); });
+  }));
+  const bulk = async (city, useSug) => {
+    let qs = groups.get(city).filter((q) => state.ksel.has(q.id));
+    if (!qs.length && groups.get(city).length === 1) qs = groups.get(city);
+    if (!qs.length) { toast('Nejdřív zaškrtni, koho naplánovat'); return; }
+    const sug = suggestDay(city, ctx.days);
+    let t;
+    if (useSug && sug) t = { date: sug.date, block: '', time: '', tripId: sug.trip?.id || null };
+    else t = await pickTermin({ title: `Naplánovat – ${city} (${qs.length})`, date: sug?.date || '' });
+    if (!t) return;
+    const made = [];
+    for (const q of qs) {
+      const a = await scheduleAppointment({ customerId: q.customerId, objectId: q.objectId, date: t.date, block: t.block, time: t.time, kind: q.kind, prefer: q.prefer, note: q.note, tripId: t.tripId || q.tripId, inquiryId: q.id });
+      made.push([a, ctx.customers.get(q.customerId)]); state.ksel.delete(q.id);
+    }
+    toast(`${made.length} ${plural(made.length, 'kontrola naplánována', 'kontroly naplánovány', 'kontrol naplánováno')} na ${fmtDateShort(parseIso(t.date))}`);
+    if (!t.block && !t.time) toast('Časy jim nastavíš v Dnes / Kalendáři přetažením, potvrzení pošli potom');
+    else await confirmMany(made);
+    ctx.rerender();
+  };
+  box.querySelectorAll('[data-kplan]').forEach((b) => b.addEventListener('click', () => bulk(b.dataset.kplan, false)));
+  box.querySelectorAll('[data-ksug]').forEach((b) => b.addEventListener('click', () => bulk(b.dataset.ksug, true)));
+  box.querySelectorAll('[data-kone]').forEach((b) => b.addEventListener('click', () => planOne(byId.get(b.dataset.kone), ctx)));
+  box.querySelectorAll('[data-kmore]').forEach((b) => b.addEventListener('click', () => {
+    const q = byId.get(b.dataset.kmore);
+    moreMenu(displayName(ctx.customers.get(q.customerId)), [
+      { label: 'Upravit poptávku', run: () => editJob(q, ctx) },
+      { label: 'Karta zákazníka', run: () => ctx.go(`karta/${q.customerId}`) },
+      { label: 'Smazat poptávku', kind: 'danger', run: () => dropJob(q, ctx) },
+    ]);
+  }));
+}
+
+// ② Čeká na odpověď – pozvánky
+function tabWaiting(box, waiting, ctx) {
+  if (!waiting.length) { box.innerHTML = String(html`<div class="card empty">Nikdo nečeká na odpověď. Pozvánky pošleš v kroku ① Oslovit.</div>`); return; }
+  box.innerHTML = String(html`<p class="sub" style="margin-top:0">Pozvaní zákazníci. Až odpoví, ťukni Potvrdil (termín z pozvánky), jinou možnost najdeš pod ⋯.</p>
+    <div class="list">${waiting.map((q) => {
+      const c = ctx.customers.get(q.customerId); if (!c) return '';
+      const o = objOf(c, q); const ago = daysAgo(q.invitedAt);
+      return html`<div class="row">
+        <span class="main">${custLink(c)}<span class="meta">${o.address.street}, ${o.address.city} · ${(c.phones || [])[0] ? fmtPhone(c.phones[0]) : ''}</span>
+          <span class="meta tags">${q.desiredDate ? html`<span class="tag">pozván na ${fmtDateShort(parseIso(q.desiredDate))}</span>` : ''}${ago != null ? html`<span class="tag ${ago >= 5 ? 'warn' : ''}">${ago === 0 ? 'pozván dnes' : `pozván před ${ago} ${ago === 1 ? 'dnem' : 'dny'}`}</span>` : ''}</span></span>
+        <span class="job-acts row-dir"><button class="btn small primary" data-confirm="${q.id}">Potvrdil</button><button class="btn small more" data-wmore="${q.id}" aria-label="Další">⋯</button></span></div>`;
+    })}</div>`);
+  const handle = async (id, ask) => {
+    const q = await get('inquiries', id); const c = ctx.customers.get(q.customerId);
+    const t = await pickTermin({ title: `Termín – ${displayName(c)}`, date: ask ? '' : q.desiredDate, prefer: q.prefer });
+    if (!t) return;
+    const a = await scheduleAppointment({ customerId: q.customerId, objectId: q.objectId, date: t.date, block: t.block, time: t.time, kind: q.kind, prefer: q.prefer, tripId: t.tripId || q.tripId, inquiryId: q.id });
+    await offerConfirmation(a, c);
+    ctx.rerender();
+  };
+  box.querySelectorAll('[data-confirm]').forEach((b) => b.addEventListener('click', () => handle(b.dataset.confirm, false)));
+  box.querySelectorAll('[data-wmore]').forEach((b) => b.addEventListener('click', () => {
+    const q = waiting.find((x) => x.id === b.dataset.wmore);
+    moreMenu(displayName(ctx.customers.get(q.customerId)), [
+      { label: 'Chce jiný termín', run: () => handle(q.id, true) },
+      { label: 'Ozval se, termín domluvím později', run: async () => { await updateInquiry(q.id, { stage: 'open', desiredDate: '' }); toast('Přesunuto do ③ Domluvit termín'); ctx.rerender(); } },
+      { label: 'Karta zákazníka', run: () => ctx.go(`karta/${q.customerId}`) },
+      { label: 'Nemá zájem', kind: 'danger', run: async () => { await updateInquiry(q.id, { stage: 'lost' }); toast('Odebráno'); ctx.rerender(); } },
+    ]);
+  }));
+}
+
+// ---------- Práce a nabídky: ① Nové poptávky ② Nabídky ③ Domluveno – naplánovat ④ Naplánováno ----------
+function tabWork(box, work, ctx, offerCount) {
+  const { customers, offerById } = ctx;
+  const row = (q, step) => {
+    const c = customers.get(q.customerId); if (!c) return '';
+    const o = objOf(c, q);
+    const of = q.offerId ? offerById.get(q.offerId) : null;
+    const ago = of?.status === 'sent' ? daysAgo(of.sentAt) : null;
+    let primary;
+    if (step === 'poptavka') primary = NEEDS_OFFER.includes(q.kind) ? html`<button class="btn small primary" data-wo="${q.id}">Udělat nabídku</button>` : html`<button class="btn small primary" data-wp="${q.id}">Naplánovat</button>`;
+    else if (step === 'nabidka') primary = of.status === 'draft' ? html`<a class="btn small primary" href="#nabidka-${of.id}">Dokončit nabídku</a>` : html`<button class="btn small primary" data-wacc="${of.id}">Přijal</button>`;
+    else if (step === 'domluveno') primary = html`<button class="btn small primary" data-wp="${q.id}">Naplánovat</button>`;
+    else primary = html`<a class="btn small soft" href="#kalendar-${q._ap.date}">Den v kalendáři</a>`;
+    return html`<div class="row job" style="align-items:flex-start">
+      <span class="main">
+        <span>${custLink(c)} <span class="sub" style="font-weight:600">· ${KIND_LABEL[q.kind] || q.kind}</span></span>
+        <span class="meta">${o ? `${o.address.street}, ${o.address.city}` : ''}${(c.phones || [])[0] ? ` · ${fmtPhone(c.phones[0])}` : ''}</span>
+        <span class="meta tags">${step === 'naplanovano' ? html`<span class="tag ok">${fmtDayLong(parseIso(q._ap.date))}${q._ap.time ? ` · ${q._ap.time}` : q._ap.block ? ` · ${q._ap.block}` : ''}</span>` : whenTags(q)}${q.offerAccepted ? html`<span class="tag ok">nabídka přijata</span>` : ''}${of && step === 'nabidka' ? html`<span class="tag ${of.status === 'draft' ? 'warn' : ''}">${of.status === 'draft' ? 'koncept nabídky' : `nabídka ${of.no || ''} odeslána${ago != null ? (ago === 0 ? ' dnes' : ` před ${ago} ${ago === 1 ? 'dnem' : 'dny'}`) : ''}`}</span>${ago >= 7 ? html`<span class="tag warn">připomeň se</span>` : ''}` : ''}${(of ? offerTotals(of).total : q.price) ? html`<span class="tag">${fmtMoney(of && offerTotals(of).total ? offerTotals(of).total : q.price)}</span>` : ''}</span>
+        ${q.note || of?.subject ? html`<span class="meta note">${q.note || of.subject}</span>` : ''}
+        ${photoStrip(q.photos, { small: true })}
+      </span>
+      <span class="job-acts row-dir">${primary}${step !== 'naplanovano' ? html`<button class="btn small more" data-wmore="${q.id}" data-step="${step}" aria-label="Další">⋯</button>` : ''}</span></div>`;
+  };
+  const group = (key, title, sub) => work[key].length ? html`<div class="jobgroup ${key === 'domluveno' || key === 'poptavka' ? 'hot' : ''}"><div class="card-title" style="margin:16px 2px 8px"><h3>${title} <span class="count">${work[key].length}</span></h3><span class="sub">${sub}</span></div><div class="list">${work[key].map((q) => row(q, key))}</div></div>` : '';
+  const any = Object.values(work).some((l) => l.length);
+  box.innerHTML = String(html`
+    <div class="card-title" style="margin:0 2px"><span class="sub">Vložkování, opravy, frézování, revize a ostatní práce – od poptávky přes nabídku po termín.</span><button class="btn small soft" data-act="alloffers">Všechny nabídky (${offerCount})</button></div>
+    ${any ? html`
+      ${group('poptavka', '① Nové poptávky', 'udělej nabídku, nebo rovnou naplánuj')}
+      ${group('nabidka', '② Nabídky', 'koncept dokonči, u odeslané označ, jak to dopadlo')}
+      ${group('domluveno', '③ Domluveno – naplánovat', 'přijatá nabídka nebo domluvená cena')}
+      ${group('naplanovano', '④ Naplánováno', 'má termín – po práci uděláš doklad podle nabídky')}`
+    : html`<div class="card empty" style="margin-top:12px">Žádné otevřené práce. Novou přidáš tlačítkem Přidat nebo z karty zákazníka.</div>`}`);
+  const allQ = new Map([...work.poptavka, ...work.nabidka, ...work.domluveno, ...work.naplanovano].map((q) => [q.id, q]));
+  box.querySelector('[data-act="alloffers"]').addEventListener('click', () => { state.tab = 'nabidky'; ctx.rerender(); });
+  const startOfferFor = async (q) => { const { startOffer } = await import('./nabidka.js'); const o = await startOffer({ customer: customers.get(q.customerId), inquiry: await get('inquiries', q.id) }); ctx.go(`nabidka/${o.id}`); };
+  const setSt = async (id, st) => { const { setOfferStatus } = await import('./nabidka.js'); await setOfferStatus(await get('offers', id), st); ctx.rerender(); };
+  box.querySelectorAll('[data-wo]').forEach((b) => b.addEventListener('click', () => startOfferFor(allQ.get(b.dataset.wo))));
+  box.querySelectorAll('[data-wp]').forEach((b) => b.addEventListener('click', () => planOne(allQ.get(b.dataset.wp), ctx)));
+  box.querySelectorAll('[data-wacc]').forEach((b) => b.addEventListener('click', () => setSt(b.dataset.wacc, 'accepted')));
+  box.querySelectorAll('[data-wmore]').forEach((b) => b.addEventListener('click', () => {
+    const q = allQ.get(b.dataset.wmore); const step = b.dataset.step;
+    const of = q.offerId ? offerById.get(q.offerId) : null;
+    const items = [];
+    if (step === 'poptavka') items.push(NEEDS_OFFER.includes(q.kind) ? { label: 'Naplánovat bez nabídky', run: () => planOne(q, ctx) } : { label: 'Udělat cenovou nabídku', run: () => startOfferFor(q) });
+    if (step === 'nabidka' && of.status === 'sent') items.push({ label: 'Odmítl', kind: 'danger', run: () => setSt(of.id, 'rejected') }, { label: 'Připomenout se (SMS)', run: () => remindOffer(of, customers.get(q.customerId)) });
+    if (step === 'nabidka' && of.status === 'draft') items.push({ label: 'Naplánovat bez nabídky', run: () => planOne(q, ctx) });
+    if (of) items.push({ label: `Otevřít nabídku ${of.no || '(koncept)'}`, run: () => ctx.go(`nabidka/${of.id}`) });
+    items.push({ label: 'Upravit poptávku', run: () => editJob(q, ctx) }, { label: 'Karta zákazníka', run: () => ctx.go(`karta/${q.customerId}`) }, { label: 'Smazat', kind: 'danger', run: () => dropJob(q, ctx, 'zakázku') });
+    moreMenu(`${displayName(customers.get(q.customerId))} · ${KIND_LABEL[q.kind] || ''}`, items);
+  }));
+  wirePhotoClicks(box, (img) => allQ.get(img.closest('.row')?.querySelector('[data-wmore]')?.dataset.wmore)?.photos);
+}
+
+// Připomenutí odeslané nabídky – SMS připravená k odeslání
+async function remindOffer(of, c) {
+  const body = `Dobrý den${salutation(c) ? `, ${salutation(c)}` : ''}, chtěl jsem se zeptat, zda jste měl${c.type === 'osoba' ? '/a' : 'i'} čas projít cenovou nabídku č. ${of.no || ''}${of.subject ? ` na ${of.subject.toLowerCase()}` : ''}. Kdybyste měl${c.type === 'osoba' ? '/a' : 'i'} jakýkoli dotaz, rád ho zodpovím. Kominictví Klimesch, tel. 702 048 741`;
+  await smsQueue({ title: 'Připomenout nabídku', note: 'Text si před odesláním můžeš upravit ve Zprávách.', items: [{ name: displayName(c), phone: c.phones?.[0], body, onSent: () => put('offers', { ...of, remindedAt: new Date().toISOString() }) }] });
+}
+
+// Potvrzovací SMS pro víc naplánovaných najednou
+async function confirmMany(made) {
+  await smsQueue({
+    title: 'Potvrzení termínů', note: 'Každá SMS se otevře ve Zprávách. Kdo už termín ví, toho přeskoč.',
+    items: made.map(([a, c]) => { const o = c.objects.find((x) => x.id === a.objectId) || c.objects[0]; return { name: displayName(c), phone: c.phones?.[0], body: fill('potvrzeni', { den: dayPhrase(parseIso(a.date)), cas: blockPhrase(a.block, a.time), adresa: `${o.address.street}, ${o.address.city}` }, c), onSent: () => put('appointments', { ...a, confirmedAt: new Date().toISOString() }) }; }),
+  });
 }
 
 // ---------- Oslovit ----------
@@ -144,51 +388,6 @@ function lastText(object) {
   return `${monthName(d.getMonth())} ${d.getFullYear()}`;
 }
 
-// ---------- Čeká na odpověď (pozvánky + odeslané nabídky) ----------
-function tabWaiting(box, waiting, sentOffers, customers, rerender) {
-  if (!waiting.length && !sentOffers.length) { box.innerHTML = String(html`<div class="card empty">Nikdo nečeká na odpověď. Pozvánky pošleš v záložce Oslovit, nabídky v záložce Cenové nabídky.</div>`); return; }
-  const daysAgo = (d) => d ? Math.floor((Date.now() - new Date(d).getTime()) / 86400000) : null;
-  box.innerHTML = String(html`
-    ${waiting.length ? html`<div class="card-title" style="margin:4px 2px 8px"><h3>Pozvánky na kontrolu <span class="count">${waiting.length}</span></h3><span class="sub">až zákazník odpoví, potvrď termín</span></div>
-    <div class="list">${waiting.map((q) => {
-    const c = customers.get(q.customerId); if (!c) return '';
-    const o = c.objects.find((x) => x.id === q.objectId) || c.objects[0];
-    return html`<div class="row">
-      <span class="main"><span class="title">${displayName(c)}</span><span class="meta">${o.address.street}, ${o.address.city} · ${(c.phones || [])[0] ? fmtPhone(c.phones[0]) : ''}</span><span class="meta">${q.note}${q.invitedAt ? ` · pozváno ${fmtDateShort(new Date(q.invitedAt))}` : ''}</span></span>
-      <span style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">
-        <button class="btn small primary" data-confirm="${q.id}">Potvrdil</button>
-        <button class="btn small" data-reschedule="${q.id}">Jiný termín</button>
-        <button class="btn small danger" data-lost="${q.id}">Nemá zájem</button>
-      </span></div>`;
-  })}</div>` : ''}
-    ${sentOffers.length ? html`<div class="card-title" style="margin:18px 2px 8px"><h3>Odeslané cenové nabídky <span class="count">${sentOffers.length}</span></h3><span class="sub">ozval se? označ, jak to dopadlo</span></div>
-    <div class="list">${sentOffers.map((of) => { const c = customers.get(of.customerId) || {}; const ago = daysAgo(of.sentAt); return html`<div class="row">
-      <span class="main"><a class="title" href="#nabidka-${of.id}" style="color:inherit">${of.no || 'nabídka'} · ${displayName(c)}</a><span class="meta">${of.subject || 'bez předmětu'} · ${fmtMoney(offerTotals(of).total)}${(c.phones || [])[0] ? ` · ${fmtPhone(c.phones[0])}` : ''}</span>
-        <span class="meta">${ago != null ? html`<span class="tag ${ago >= 7 ? 'warn' : ''}">${ago === 0 ? 'odesláno dnes' : `odesláno před ${ago} ${ago === 1 ? 'dnem' : 'dny'}`}${ago >= 7 ? ' – připomeň se' : ''}</span>` : ''}${of.validUntil && of.validUntil < isoDate(new Date()) ? html`<span class="tag bad">platnost vypršela</span>` : ''}</span></span>
-      <span style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">
-        <button class="btn small primary" data-oacc="${of.id}">Přijal</button>
-        <button class="btn small danger" data-orej="${of.id}">Odmítl</button>
-      </span></div>`; })}</div>` : ''}`);
-  const setSt = async (id, st) => {
-    const { setOfferStatus } = await import('./nabidka.js');
-    await setOfferStatus(await get('offers', id), st);
-    rerender();
-  };
-  box.querySelectorAll('[data-oacc]').forEach((b) => b.addEventListener('click', () => setSt(b.dataset.oacc, 'accepted')));
-  box.querySelectorAll('[data-orej]').forEach((b) => b.addEventListener('click', () => setSt(b.dataset.orej, 'rejected')));
-  const handle = async (id, ask) => {
-    const q = await get('inquiries', id); const c = customers.get(q.customerId);
-    const t = await pickTermin({ title: `Termín – ${displayName(c)}`, date: ask ? '' : q.desiredDate, prefer: q.prefer });
-    if (!t) return;
-    const a = await scheduleAppointment({ customerId: q.customerId, objectId: q.objectId, date: t.date, block: t.block, time: t.time, kind: q.kind, prefer: q.prefer, tripId: t.tripId || q.tripId, inquiryId: q.id });
-    await offerConfirmation(a, c);
-    rerender();
-  };
-  box.querySelectorAll('[data-confirm]').forEach((b) => b.addEventListener('click', () => handle(b.dataset.confirm, false)));
-  box.querySelectorAll('[data-reschedule]').forEach((b) => b.addEventListener('click', () => handle(b.dataset.reschedule, true)));
-  box.querySelectorAll('[data-lost]').forEach((b) => b.addEventListener('click', async () => { await updateInquiry(b.dataset.lost, { stage: 'lost' }); toast('Odebráno'); rerender(); }));
-}
-
 export async function offerConfirmation(a, c) {
   const o = c.objects.find((x) => x.id === a.objectId) || c.objects[0];
   await smsQueue({
@@ -197,95 +396,23 @@ export async function offerConfirmation(a, c) {
   });
 }
 
-// ---------- Zakázky ----------
-async function tabJobs(box, jobs, customers, offerById, mails, rerender, go) {
-  const kindOk = (q) => state.kind === 'vse' || (state.kind === 'kontrola' ? q.kind === 'kontrola' : q.kind !== 'kontrola');
-  const all3 = [...jobs.now, ...jobs.later, ...jobs.none, ...jobs.offer];
-  const row = (q) => {
-    const c = customers.get(q.customerId); if (!c) return '';
-    const o = c.objects.find((x) => x.id === q.objectId) || c.objects[0];
-    const of = q.offerId ? offerById.get(q.offerId) : null;
-    const ps = periodState(q);
-    return html`<div class="row job" style="align-items:flex-start">
-      <span class="main">
-        <span class="title">${displayName(c)} ${c.isNew ? html`<span class="tag new">NOVÝ</span>` : ''} <span class="sub" style="font-weight:500">· ${KIND_LABEL[q.kind] || q.kind}</span></span>
-        <span class="meta">${o ? `${o.address.street}, ${o.address.city}` : ''}${(c.phones || [])[0] ? ` · ${fmtPhone(c.phones[0])}` : ''}</span>
-        <span class="meta tags">${q.offerAccepted ? html`<span class="tag ok">nabídka přijata</span>` : ''}${ps === 'brzy' && !q.offerAccepted ? html`<span class="tag warn">čas domluvit termín</span>` : ps === 'po' ? html`<span class="tag bad">termín už minul</span>` : ''}${of?.status === 'draft' ? html`<span class="tag warn">dokončit nabídku</span>` : ''}${q.desiredDate ? html`<span class="tag">chce ${fmtDateShort(parseIso(q.desiredDate))}</span>` : q.periodLabel ? html`<span class="tag">${q.periodLabel}</span>` : ''}${q.prefer ? html`<span class="tag">hodí se: ${q.prefer}</span>` : ''}${q.price ? html`<span class="tag">${fmtMoney(q.price)}</span>` : ''}</span>
-        ${q.note || of?.subject ? html`<span class="meta note">${q.note || of.subject}</span>` : ''}
-        ${photoStrip(q.photos, { small: true })}
-      </span>
-      <span class="job-acts">
-        <button class="btn small primary" data-plan="${q.id}">Naplánovat</button>
-        <span style="display:flex;gap:6px">${of ? html`<a class="btn small soft" href="#nabidka-${of.id}">Nabídka ${of.no || '(koncept)'}</a>` : q.kind !== 'kontrola' ? html`<button class="btn small soft" data-offer="${q.id}">+ Nabídka</button>` : ''}<button class="btn small" data-edit="${q.id}">Upravit</button><button class="btn small" data-drop="${q.id}">Smazat</button></span>
-      </span></div>`;
-  };
-  const group = (title, sub, items, cls = '') => {
-    const list = items.filter(kindOk);
-    return list.length ? html`<div class="jobgroup ${cls}"><div class="card-title" style="margin:16px 2px 8px"><h3>${title} <span class="count">${list.length}</span></h3><span class="sub">${sub}</span></div><div class="list">${list.map(row)}</div></div>` : '';
-  };
-  const byWhen = (a, b) => (a.desiredDate || a.periodFrom || 'z').localeCompare(b.desiredDate || b.periodFrom || 'z');
-  const shown = all3.filter(kindOk).length;
-  box.innerHTML = String(html`
-    ${mails.length ? html`<div class="card" style="border-left:4px solid var(--gold);margin-bottom:12px">
-      <div class="card-title"><h3>Z e-mailu (${mails.length})</h3><span class="sub">zprávy z KominictviJK@gmail.com, které vypadají jako poptávka</span></div>
-      ${mails.slice(0, 8).map((m) => html`<div class="kv"><span>${fmtDateShort(parseIso(m.date))}</span><span style="flex-grow:1"><b>${m.parsed?.isMayorConfirmation ? 'Potvrzení termínu od obce' : m.title || '(bez předmětu)'}</b><br><small class="sub">${(m.from || '').replace(/<.*>/, '').trim()}${m.parsed?.note ? ` · ${m.parsed.note}` : ''}</small></span><button class="btn small primary" data-mail="${m.id}">Zpracovat</button><button class="btn small" data-mailno="${m.id}">Není poptávka</button></div>`)}
-    </div>` : ''}
-    <div class="chips">${[['vse', 'Vše'], ['kontrola', 'Kontrola a čištění'], ['ostatni', 'Ostatní práce']].map(([k, l]) => html`<button class="chip ${state.kind === k ? 'on' : ''}" data-kind="${k}">${l}</button>`)}</div>
-    ${shown ? html`
-      ${group('Teď na řadě', 'domluvit termín, dokončit nabídku nebo už přijato', [...jobs.now].sort(byWhen), 'hot')}
-      ${group('Čeká na odpověď k nabídce', 'nabídka odeslána – až se ozve, označ v Nabídce Přijato', jobs.offer)}
-      ${group('Později', 'domluvené období (např. jaro 2027) – připomene se měsíc předem', [...jobs.later].sort(byWhen))}
-      ${group('Bez termínu', 'zatím bez období – doplň ho přes Upravit', jobs.none)}`
-    : html`<div class="card empty" style="margin-top:12px">Žádné otevřené zakázky${state.kind !== 'vse' ? ' v tomhle filtru' : ''}. Novou přidáš tlačítkem nahoře nebo z karty zákazníka.</div>`}`);
-  box.querySelectorAll('[data-kind]').forEach((b) => b.addEventListener('click', () => { state.kind = b.dataset.kind; rerender(); }));
-  box.querySelectorAll('[data-plan]').forEach((b) => b.addEventListener('click', async () => {
-    const q = await get('inquiries', b.dataset.plan); const c = customers.get(q.customerId);
-    const t = await pickTermin({ title: `Naplánovat – ${displayName(c)}`, date: q.desiredDate, prefer: q.prefer });
-    if (!t) return;
-    const a = await scheduleAppointment({ customerId: q.customerId, objectId: q.objectId, date: t.date, block: t.block, time: t.time, kind: q.kind, prefer: q.prefer, note: q.note, tripId: t.tripId, inquiryId: q.id });
-    await offerConfirmation(a, c);
-    rerender();
-  }));
-  box.querySelectorAll('[data-offer]').forEach((b) => b.addEventListener('click', async () => {
-    const q = await get('inquiries', b.dataset.offer);
-    const { startOffer } = await import('./nabidka.js');
-    const o = await startOffer({ customer: customers.get(q.customerId), inquiry: q });
-    go(`nabidka/${o.id}`);
-  }));
-  box.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', async () => {
-    const q = await get('inquiries', b.dataset.edit);
-    await newInquiry(rerender, null, { existing: q });
-  }));
-  wirePhotoClicks(box, (img) => all3.find((q) => q.id === img.closest('.row')?.querySelector('[data-edit]')?.dataset.edit)?.photos);
-  box.querySelectorAll('[data-drop]').forEach((b) => b.addEventListener('click', async () => {
-    const ok = await modal({ title: 'Smazat zakázku?', actions: [{ label: 'Zrušit', value: false }, { label: 'Smazat', value: true, kind: 'danger' }] });
-    if (ok) { await updateInquiry(b.dataset.drop, { stage: 'lost' }); rerender(); }
-  }));
-  box.querySelectorAll('[data-mail]').forEach((b) => b.addEventListener('click', async () => {
-    const m = mails.find((x) => x.id === b.dataset.mail);
-    let parsed = m.parsed;
-    if (!parsed && hasAi()) { b.textContent = 'Čtu…'; try { parsed = await readInquiry({ text: `${m.title}\n${m.from}\n${m.text}` }); } catch (e) { toast(e.message); } }
-    const done = await applyParsed(parsed || { note: m.title }, rerender, m.text);
-    if (done) { await del('queue', m.id); rerender(); }
-  }));
-  box.querySelectorAll('[data-mailno]').forEach((b) => b.addEventListener('click', async () => { await del('queue', b.dataset.mailno); toast('Vyřazeno'); rerender(); }));
-}
-
 // ---------- Cenové nabídky ----------
-function tabOffers(box, offers, customers, go) {
+function tabOffers(box, offers, customers, back) {
   const F = [['aktivni', 'Rozpracované a odeslané'], ['accepted', 'Přijaté'], ['rejected', 'Odmítnuté'], ['vse', 'Vše']];
   if (!F.some(([k]) => k === state.ofilter)) state.ofilter = 'aktivni';
   const list = offers.filter((o) => state.ofilter === 'vse' || (state.ofilter === 'aktivni' ? ['draft', 'sent'].includes(o.status) : o.status === state.ofilter))
     .sort((a, b) => (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt));
   const sum = (st) => offers.filter((o) => o.status === st).reduce((s2, o) => s2 + offerTotals(o).total, 0);
   box.innerHTML = String(html`
+    <div class="card-title" style="margin:0 2px 10px"><span style="display:flex;gap:10px;align-items:center"><button class="btn small" data-back>‹ Práce a nabídky</button><h3>Všechny cenové nabídky</h3></span></div>
     <div class="chips">${F.map(([k, l]) => html`<button class="chip ${state.ofilter === k ? 'on' : ''}" data-of="${k}">${l}</button>`)}
       <span class="grow"></span><span class="sub">odesláno za ${fmtMoney(sum('sent'))} · přijato za ${fmtMoney(sum('accepted'))}</span></div>
     ${list.length ? html`<div class="list" style="margin-top:10px">${list.map((o) => { const c = customers.get(o.customerId) || {}; const [l, t] = OFFER_STATE[o.status] || ['?', '']; return html`<a class="row" href="#nabidka-${o.id}">
       <span class="main"><span class="title">${o.no || 'koncept'} · ${displayName(c)}</span><span class="meta">${o.subject || 'bez předmětu'} · ${fmtDateShort(parseIso(o.date))}${o.status === 'sent' && o.validUntil ? ` · platí do ${fmtDateShort(parseIso(o.validUntil))}` : ''}</span></span>
       <span class="tag ${t}">${l}</span><b>${fmtMoney(offerTotals(o).total)}</b><span class="chev">›</span></a>`; })}</div>`
-    : html`<div class="card empty" style="margin-top:10px">Žádné nabídky v tomhle filtru. Novou uděláš tlačítkem „+ Cenová nabídka“ nahoře, u zakázky nebo v kartě zákazníka.</div>`}`);
-  box.querySelectorAll('[data-of]').forEach((b) => b.addEventListener('click', () => { state.ofilter = b.dataset.of; tabOffers(box, offers, customers, go); }));
+    : html`<div class="card empty" style="margin-top:10px">Žádné nabídky v tomhle filtru. Novou uděláš přes Přidat → Cenovou nabídku, u zakázky nebo v kartě zákazníka.</div>`}`);
+  box.querySelectorAll('[data-of]').forEach((b) => b.addEventListener('click', () => { state.ofilter = b.dataset.of; tabOffers(box, offers, customers, back); }));
+  box.querySelector('[data-back]').addEventListener('click', back);
 }
 
 // ---------- Výjezdy a domluvené dny ----------
@@ -302,7 +429,7 @@ function tabTrips(box, days, rerender) {
 
 
 // Poptávka ze zprávy: vložený text nebo screenshot (SMS, WhatsApp, Messenger…) → AI vyplní
-async function fromMessage(done, go) {
+async function fromMessage(done, go, { voice = false } = {}) {
   const r = await modal({
     title: 'Poptávka ze zprávy nebo hlasem',
     body: String(html`<p class="sub" style="margin-top:0">Vlož text zprávy, přidej screenshot, nebo poptávku nadiktuj („Novák, Hnojice 45, kotel na uhlí, chce odpoledne příští týden, 777 123 456“). Aplikace najde jméno, adresu, telefon a co zákazník chce. Potvrzení termínu od obce rovnou založí výjezd.</p>
@@ -316,6 +443,7 @@ async function fromMessage(done, go) {
       root.querySelector('#fm-i').addEventListener('change', (e) => { root.querySelector('#fm-n').textContent = e.target.files?.[0] ? '✓ screenshot přidán' : ''; });
       const mic = root.querySelector('#fm-mic');
       if (!mic) return;
+      if (voice) setTimeout(() => mic.click(), 50);
       let rec = null;
       mic.addEventListener('click', () => {
         if (rec) { rec.stop(); return; }
@@ -487,7 +615,7 @@ export async function newInquiry(done, go, preset = {}) {
       else await createInquiry({ ...data, stage: 'open' });
       root.innerHTML = '';
       toast(ex ? 'Uloženo' : 'Poptávka uložena');
-      state.tab = 'zakazky';
+      if (!ex) { state.tab = data.kind === 'kontrola' ? 'kontroly' : 'prace'; if (data.kind === 'kontrola') state.ktab = 'domluvit'; }
       done?.();
       resolveDone(true);
     });

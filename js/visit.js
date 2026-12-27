@@ -221,6 +221,9 @@ export async function finalize(draft, pdfBuilder) {
     const ap = await get('appointments', doc.appointmentId);
     if (ap) await put('appointments', { ...ap, status: 'done', documentId: doc.id });
   }
+  // doklad podle nabídky / zakázky: nabídka a zakázka jsou hotové (podruhé se doklad z nich nenabídne)
+  if (doc.fromOfferId) { const o = await get('offers', doc.fromOfferId); if (o) await put('offers', { ...o, doneDocId: doc.id, doneAt: new Date().toISOString() }); }
+  if (doc.fromInquiryId) { const q = await get('inquiries', doc.fromInquiryId); if (q) await put('inquiries', { ...q, stage: 'done', documentId: doc.id }); }
   // EET 2.0: platba na místě se zaeviduje hned (bez signálu jde do fronty); u úpravy se pošle jen rozdíl částky
   try { const { syncDocument } = await import('./trzby.js'); await syncDocument(doc); } catch (e) { console.warn('EET', e); }
   return doc;

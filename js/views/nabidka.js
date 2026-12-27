@@ -34,7 +34,7 @@ function draw(el, o, c, go) {
   const save = () => put('offers', { ...o, pdf: null, updatedAt: new Date().toISOString() });
   el.innerHTML = String(html`
     <div class="page-head">
-      <a class="btn small" href="#poptavky-nabidky">‹ Nabídky</a>
+      <a class="btn small" href="#poptavky-prace">‹ Práce a nabídky</a>
       <h1>Nabídka ${o.no || '(koncept)'}</h1>
       <a class="sub" href="#karta-${c.id}">${displayName(c)} ›</a>
       <span class="grow"></span>
@@ -86,7 +86,7 @@ function draw(el, o, c, go) {
         <div class="card">
           <h3 style="margin-bottom:8px">Stav nabídky</h3>
           <div class="chips">${[['draft', 'koncept'], ['sent', 'odesláno'], ['accepted', 'přijato'], ['rejected', 'odmítnuto']].map(([k, l]) => html`<button class="chip ${o.status === k ? 'on' : ''}" data-status="${k}">${l}</button>`)}</div>
-          ${o.status === 'accepted' ? html`<p class="sub">Zakázka je v Poptávkách → Zakázky (štítek „nabídka přijata“), odtud ji naplánuješ.</p>` : ''}
+          ${o.status === 'accepted' ? html`<p class="sub">Zakázka je v Poptávky → Práce a nabídky → ③ Domluveno, odtud ji naplánuješ. Po práci v návštěvě zvol „Doklad podle nabídky“.</p>` : ''}
           <label class="field" style="margin-top:10px"><span>Platnost do</span><input class="input" type="date" id="o-valid" value="${o.validUntil}"></label>
         </div>
       </div>
@@ -190,7 +190,7 @@ export async function setOfferStatus(o, status) {
       const q = await createInquiry({ customerId: upd.customerId, objectId: upd.objectId, kind: 'ostatni', stage: 'open', note: `${upd.subject || 'Zakázka'} – nabídka ${upd.no || ''} přijata`, offerId: upd.id, offerAccepted: true, price: total });
       upd.inquiryId = q.id; await put('offers', upd);
     }
-    toast('Nabídka přijata – zakázku naplánuješ v Poptávkách → Zakázky');
+    toast('Nabídka přijata – zakázku naplánuješ v Poptávky → Práce a nabídky');
   }
   if (status !== 'accepted' && prev === 'accepted' && upd.inquiryId) await updateInquiry(upd.inquiryId, { offerAccepted: false });
   if (status === 'rejected' && prev !== 'rejected' && upd.inquiryId) {

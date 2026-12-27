@@ -527,3 +527,12 @@ label.chip input { accent-color: var(--bronze); }
 .job-acts { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; flex-shrink: 0; }
 .offer-mini { display: flex; align-items: center; gap: 8px; padding: 6px 10px; margin-top: 6px; border-radius: 10px; background: var(--bg, #F6F2EC); text-decoration: none; color: inherit; font-size: 14px; }
 @media (max-width: 900px) { .ptiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.ptiles.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.ptiles.three .ptile .pt-sub { white-space: normal; }
+.job-acts.row-dir { flex-direction: row; align-items: center; }
+.btn.more { min-width: 44px; padding: 0 10px; font-size: 20px; line-height: 1; letter-spacing: 1px; }
+.selrow .selbox { display: flex; align-items: center; padding: 4px 8px 4px 0; }
+.selrow .selbox input { width: 24px; height: 24px; }
+.sug-day { display: block; width: 100%; text-align: left; margin: 2px 0 8px; padding: 10px 14px; border: 1px dashed var(--gold); border-radius: 12px; background: #FBF5E8; color: var(--ink); font: inherit; font-size: 15px; cursor: pointer; }
+.sug-day svg { width: 18px; height: 18px; vertical-align: -3px; margin-right: 4px; fill: none; stroke: var(--bronze, #8A5F17); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+@media (max-width: 900px) { .ptiles.three { grid-template-columns: repeat(3, minmax(0, 1fr)); } }

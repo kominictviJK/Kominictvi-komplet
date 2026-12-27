@@ -28,6 +28,9 @@ import { hasAi, readLabel, tagPhoto, PHOTO_TAGS, readOldReport } from '../ai.js'
 import { allPresets, applyPreset, savePreset } from '../presets.js';
 import { hasHelper } from '../google.js';
 import { photoData } from './finance.js';
+import { all } from '../db.js';
+import { offerTotals, customerUnitPrice } from '../finance.js';
+import { KIND_LABEL } from '../planning.js';
 import { PURPOSES, P_FLUES, P_LINERS, CLEANING, ROOFS, CONTRACTORS } from '../protocol.js';
 
 const STEPS = [['formular', 'Zpráva'], ['platba', 'Platba'], ['podpis', 'Podpis'], ['hotovo', 'Odeslání']];
@@ -72,6 +75,7 @@ async function chooseTemplate(el, args, go) {
   const last = await lastFinalDocument(c.id, obj.id);
   const drafts = await openDrafts(c.id);
   const dNames = new Map([[c.id, displayName(c)]]);
+  const job = await jobForVisit(c, appointment);
   const tile = (kind, title, sub, extra = '') => html`
     <button class="template ${extra}" data-kind="${kind}">
       <b>${title}</b><span>${sub}</span>
@@ -84,6 +88,9 @@ async function chooseTemplate(el, args, go) {
     </div>
     ${draftsPanel(drafts, dNames, { title: 'Pozor – už tu máš rozpracovanou zprávu', note: 'pokračuj v ní, ať nevznikne druhá' })}
     <h2 style="margin-bottom:12px">${drafts.length ? 'Nebo založit novou:' : 'Co budeš vyplňovat?'}</h2>
+    ${job ? html`<div class="grid c3" style="margin-bottom:12px">${job.offer
+      ? tile('fromjob', `Doklad podle nabídky ${job.offer.no || ''}`, `${job.offer.subject || KIND_LABEL[job.q?.kind] || 'práce'} – ${fmtMoney(offerTotals(job.offer).total)}. Položky a cena se převezmou, nic nepřepisuješ.`, 'accent')
+      : tile('fromjob', `Doklad za zakázku – ${KIND_LABEL[job.q.kind] || 'práce'}`, `${job.q.note ? `${job.q.note.slice(0, 60)} – ` : ''}domluveno ${fmtMoney(job.q.price)}. Cena se převezme.`, 'accent')}</div>` : ''}
     <div class="grid c3">
       ${last ? tile('same', 'Beze změn jako loni', `Převezme celou zprávu ${last.no}. Zkontroluješ jen závěr a cenu.`, 'accent') : ''}
       ${tile('zprava', 'Zpráva o kontrole a čištění', last ? 'Předvyplní se technický popis z minulé zprávy' : `${obj.chimneys.length} ${obj.chimneys.length === 1 ? 'komín' : 'komíny'} z karty zákazníka`)}
@@ -94,11 +101,45 @@ async function chooseTemplate(el, args, go) {
   wireDrafts(el, drafts, dNames, () => chooseTemplate(el, args, go));
   el.querySelectorAll('[data-kind]').forEach((b) => b.addEventListener('click', async () => {
     const k = b.dataset.kind;
-    const d = await createDraft({ customerId: c.id, objectId: obj.id, appointmentId: appointment?.id, kind: k === 'same' ? 'zprava' : k, sameAsLast: k === 'same' });
+    const d = await createDraft({ customerId: c.id, objectId: obj.id, appointmentId: appointment?.id, kind: k === 'same' ? 'zprava' : k === 'fromjob' ? 'doklad' : k, sameAsLast: k === 'same' });
     if (k === 'same') d.step = 'platba';
+    if (k === 'fromjob') Object.assign(d, docFromJob(job, d));
     await saveDraft(d);
     go(`navsteva/${d.id}`);
   }));
+}
+
+// Zakázka k návštěvě: z termínu (poptávka → nabídka), jinak přijatá nabídka / domluvená zakázka zákazníka, která ještě nemá doklad
+async function jobForVisit(c, appointment) {
+  const usable = (o) => o && o.status !== 'rejected' && !o.doneDocId && o.items?.length;
+  let q = appointment?.inquiryId ? await get('inquiries', appointment.inquiryId) : null;
+  if (q?.kind === 'kontrola') return null;
+  let offer = q?.offerId ? await get('offers', q.offerId) : null;
+  if (!q && !appointment) {
+    const offers = (await all('offers')).filter((o) => o.customerId === c.id && o.status === 'accepted' && usable(o));
+    offer = offers.sort((a, b) => (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt))[0] || null;
+    if (offer?.inquiryId) q = await get('inquiries', offer.inquiryId);
+    if (!offer) q = (await all('inquiries')).find((x) => x.customerId === c.id && x.kind !== 'kontrola' && x.price && !x.offerId && ['open', 'done'].includes(x.stage) && !x.documentId) || null;
+  }
+  if (usable(offer)) return { q, offer };
+  if (q && q.price && !q.documentId) return { q, offer: null };
+  return null;
+}
+
+// Položky dokladu z nabídky: práce a doprava po řádcích, materiál (už s přirážkou) jedním řádkem
+function docFromJob(job, d) {
+  const { q, offer } = job;
+  if (!offer) {
+    return { purpose: (KIND_LABEL[q.kind] || 'ostatní práce').toLowerCase(), fromInquiryId: q.id, step: 'platba',
+      payment: { ...d.payment, items: [{ id: uid('i_'), label: q.note ? `${KIND_LABEL[q.kind] || 'Práce'} – ${q.note.split('\n')[0].slice(0, 70)}` : KIND_LABEL[q.kind] || 'Práce', qty: 1, unit: 'ks', price: Number(q.price) || 0 }] } };
+  }
+  const t = offerTotals(offer);
+  const mats = offer.items.filter((i) => i.group === 'material');
+  const items = offer.items.filter((i) => i.group === 'prace').map((i) => ({ id: uid('i_'), label: i.label, qty: Number(i.qty) || 1, unit: i.unit || 'ks', price: Number(i.price) || 0 }));
+  if (mats.length === 1) items.push({ id: uid('i_'), label: mats[0].label, qty: Number(mats[0].qty) || 1, unit: mats[0].unit || 'ks', price: customerUnitPrice(offer, mats[0]) });
+  else if (mats.length) items.push({ id: uid('i_'), label: `Materiál dle cenové nabídky č. ${offer.no || ''}`.trim(), qty: 1, unit: 'ks', price: t.material });
+  offer.items.filter((i) => i.group === 'doprava').forEach((i) => items.push({ id: uid('i_'), label: i.label, qty: Number(i.qty) || 1, unit: i.unit || 'km', price: Number(i.price) || 0 }));
+  return { purpose: `${offer.subject || 'práce'} dle cenové nabídky č. ${offer.no || ''}`.trim(), fromOfferId: offer.id, fromInquiryId: q?.id || offer.inquiryId || null, step: 'platba', payment: { ...d.payment, items } };
 }
 
 // ---------- Společné ----------
