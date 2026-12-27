@@ -62,7 +62,7 @@ function draw(el, o, c, go) {
               ${g === 'material' ? html`<button class="chip" data-add="material|Materiál|1|ks|0">+ položka materiálu</button><label class="chip">+ načíst fakturu za materiál (foto)<input type="file" accept="image/*" capture="environment" id="mat-photo" hidden></label>` : ''}
               ${g === 'doprava' ? html`<button class="chip" data-add="doprava|Doprava Šternberk a zpět|0|km|${s.cenik.dopravaZaKm}">+ doprava (km × ${s.cenik.dopravaZaKm} Kč)</button>` : ''}
             </div>
-            ${g === 'material' && o.materialInvoice ? html`<p class="sub" style="margin-bottom:0">Faktura za materiál je přiložená (vyčtení položek AI přijde v etapě 7). Zapsat ji i do nákladů můžeš ve Financích → Náklady.</p>` : ''}
+            ${g === 'material' && o.materialInvoice ? html`<p class="sub" style="margin-bottom:0">Faktura za materiál je přiložená – položky z ní načetla AI jako nákupní ceny, zkontroluj je. Zapsat ji i do nákladů můžeš ve Financích → Náklady.</p>` : ''}
           </div>`)}
         <div class="card">
           <div class="card-title"><h3>Fotodokumentace</h3><span class="sub">až 3 fotky do PDF</span></div>
