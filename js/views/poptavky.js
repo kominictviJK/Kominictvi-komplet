@@ -13,6 +13,7 @@ import { pickTermin } from '../termin.js';
 import { offerTotals, OFFER_STATE } from '../finance.js';
 import { PERIOD_TYPES, SEASONS, MONTHS, periodRange, defaultYear, periodState, periodLabel, shrinkPhoto, photoStrip, wirePhotoClicks } from '../zakazky.js';
 import { smsQueue } from '../smsqueue.js';
+import { podpis } from '../share.js';
 import { fill, dayPhrase, blockPhrase } from '../texts.js';
 import { html, icon, toast, modal, isoDate, parseIso, fmtDayLong, fmtDateShort, fmtPhone, fmtMoney, monthName, monthShort } from '../ui.js';
 
@@ -324,7 +325,9 @@ function tabWork(box, work, ctx, offerCount) {
 
 // Připomenutí odeslané nabídky – SMS připravená k odeslání
 async function remindOffer(of, c) {
-  const body = `Dobrý den${salutation(c) ? `, ${salutation(c)}` : ''}, chtěl jsem se zeptat, zda jste měl${c.type === 'osoba' ? '/a' : 'i'} čas projít cenovou nabídku č. ${of.no || ''}${of.subject ? ` na ${of.subject.toLowerCase()}` : ''}. Kdybyste měl${c.type === 'osoba' ? '/a' : 'i'} jakýkoli dotaz, rád ho zodpovím. Kominictví Klimesch, tel. 702 048 741`;
+  const female = c.type === 'osoba' && c.lastName && (c.gender === 'f' || /(ová|á)$/i.test(c.lastName));
+  const mel = c.type !== 'osoba' ? 'měli' : female ? 'měla' : 'měl';
+  const body = `${salutation(c)} chtěl jsem se zeptat, zda jste už ${mel} čas projít cenovou nabídku č. ${of.no || ''}${of.subject ? ` (${of.subject.toLowerCase()})` : ''}. Kdybyste ${mel} jakýkoli dotaz, rád ho zodpovím. ${podpis()}`;
   await smsQueue({ title: 'Připomenout nabídku', note: 'Text si před odesláním můžeš upravit ve Zprávách.', items: [{ name: displayName(c), phone: c.phones?.[0], body, onSent: () => put('offers', { ...of, remindedAt: new Date().toISOString() }) }] });
 }
 

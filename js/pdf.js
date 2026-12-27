@@ -88,7 +88,7 @@ async function setup(title) {
   const a = await assets();
   const doc = await PDFDocument.create();
   doc.registerFontkit(fontkit);
-  doc.setTitle(title); doc.setAuthor('Kominictví Klimesch'); doc.setCreator('Kominictví Komplet');
+  doc.setTitle(title); doc.setAuthor('Kominictví JK – Jan Klimesch'); doc.setCreator('Kominictví Komplet');
   const f = {
     r: await doc.embedFont(a.r), s: await doc.embedFont(a.s), b: await doc.embedFont(a.b), h: await doc.embedFont(a.h),
   };

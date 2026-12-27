@@ -65,7 +65,7 @@ function renderNav(activeId) {
   const s = settings();
   const item = (m) => html`<a href="#${m.id}" class="${m.id === activeId ? 'on' : ''}" aria-current="${m.id === activeId ? 'page' : 'false'}">${icon(m.icon)}<span>${m.label}</span></a>`;
   document.getElementById('nav').innerHTML = String(html`
-    <div class="logo"><img src="icons/logo.png" alt="Kominictví Klimesch"></div>
+    <div class="logo"><img src="icons/logo.png" alt="Kominictví JK"></div>
     <button type="button" class="nav-btn" data-nav="search">${icon('search')}<span>Hledat</span></button>
     ${MENU.map(item)}
     <div class="spacer"></div>

@@ -5,7 +5,7 @@ import { applyCatalog } from './catalog.js';
 export const DEFAULTS = {
   firma: {
     jmeno: 'Jan Klimesch – Kominictví',
-    znacka: 'Kominictví Klimesch',
+    znacka: 'Kominictví JK – Jan Klimesch',
     slogan: 'Kominické práce a služby se zárukou poctivé práce za férovou cenu',
     opravneni: 'živnostenské oprávnění v oboru kominictví dle zák. č. 455/1991 Sb.',
     adresa: 'Nádražní 1963/10e, 785 01 Šternberk',
@@ -60,6 +60,15 @@ export async function loadSettings() {
   if (!done.includes('web-2026-12')) {
     if (!cache.firma.web) cache.firma.web = DEFAULTS.firma.web;
     cache.migrace = [...done, 'web-2026-12'];
+    await put('settings', { key: 'app', value: cache, updatedAt: new Date().toISOString() });
+  }
+  // jednorázově: značka sjednocená s webem (Kominictví JK – Jan Klimesch); vlastní upravené texty se přepíšou taky
+  if (!(cache.migrace || []).includes('znacka-jk')) {
+    const OLD = 'Kominictví Klimesch';
+    if (cache.firma.znacka === OLD) cache.firma.znacka = DEFAULTS.firma.znacka;
+    const fix = (o) => { for (const [k, v] of Object.entries(o || {})) { if (typeof v === 'string' && v.includes(OLD)) o[k] = v.split(OLD).join(cache.firma.znacka); else if (v && typeof v === 'object') fix(v); } };
+    fix(cache.texty);
+    cache.migrace = [...(cache.migrace || []), 'znacka-jk'];
     await put('settings', { key: 'app', value: cache, updatedAt: new Date().toISOString() });
   }
   applyCatalog(cache.katalog);
