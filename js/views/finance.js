@@ -1,4 +1,4 @@
-// Finance – Přehled · Faktury a nabídky · Náklady
+// Finance – Přehled · Faktury · Náklady (cenové nabídky jsou v Poptávkách → Nabídky)
 import { all, get, put } from '../db.js';
 import { settings } from '../settings.js';
 import { displayName, listCustomers, matches } from '../customers.js';
@@ -26,7 +26,7 @@ export async function render(el, { args, go }) {
   el.innerHTML = String(html`
     <div class="page-head">
       <h1>Finance</h1>
-      <div class="seg">${[['prehled', 'Přehled'], ['faktury', 'Faktury a nabídky'], ['naklady', 'Náklady']].map(([k, l]) => html`<button class="${state.tab === k ? 'on' : ''}" data-tab="${k}">${l}</button>`)}</div>
+      <div class="seg">${[['prehled', 'Přehled'], ['faktury', 'Faktury'], ['naklady', 'Náklady']].map(([k, l]) => html`<button class="${state.tab === k ? 'on' : ''}" data-tab="${k}">${l}</button>`)}</div>
       <span class="grow"></span>
       <button class="btn soft" data-act="expense-photo">${icon('plus')} Náklad</button>
     </div>
@@ -100,34 +100,25 @@ async function tabOverview(box, go) {
   box.querySelector('[data-dupok]')?.addEventListener('click', async () => { for (const q of dups) await del('queue', q.id); toast('Vyřízeno'); tabOverview(box, go); });
 }
 
-// ---------- Faktury a nabídky ----------
+// ---------- Faktury ----------
 async function tabInvoices(box, openId, go, rerender) {
-  const [invs, offers, customers, toInvoice] = await Promise.all([all('invoices'), all('offers'), all('customers'), documentsToInvoice()]);
+  const [invs, customers, toInvoice] = await Promise.all([all('invoices'), all('customers'), documentsToInvoice()]);
   const cust = new Map(customers.map((c) => [c.id, c]));
   invs.sort((a, b) => b.no.localeCompare(a.no));
-  offers.sort((a, b) => (b.createdAt).localeCompare(a.createdAt));
   const byCustomer = new Map();
   for (const d of toInvoice) { if (!byCustomer.has(d.customerId)) byCustomer.set(d.customerId, []); byCustomer.get(d.customerId).push(d); }
-  const OSTATE = { draft: ['koncept', ''], sent: ['odesláno', 'warn'], accepted: ['přijato', 'ok'], rejected: ['odmítnuto', 'bad'] };
   box.innerHTML = String(html`
     ${byCustomer.size ? html`<div class="card warnbox" style="margin-bottom:12px">
       <h3>K vyfakturování</h3>
       ${[...byCustomer].map(([cid, ds]) => html`<div class="kv"><span>${displayName(cust.get(cid) || {})}</span><span class="grow">${ds.map((d) => d.no).join(', ')} · ${fmtMoney(ds.reduce((s, d) => s + paymentTotal(d.payment.items), 0))}</span><button class="btn small primary" data-bill="${cid}">Vystavit fakturu</button></div>`)}
     </div>` : ''}
-    <div class="grid c2" style="align-items:start">
-      <div>
+    <div style="max-width:900px">
         <div class="card-title" style="margin:0 2px 8px"><h3>Faktury</h3><button class="btn small soft" data-act="new-inv">+ Faktura</button></div>
         <div class="list">${invs.length ? invs.map((i) => { const st = invoiceState(i); const r = reminderDue(i); return html`<button class="row" data-inv="${i.id}" style="width:100%;border:none;background:none;text-align:left">
           <span class="main"><span class="title" style="font-size:16px">${i.no} · ${displayName(cust.get(i.customerId) || {})}</span><span class="meta">${fmtDate(parseIso(i.date))}${r ? html` · <span class="tag bad">poslat upomínku ${r}</span>` : ''}</span></span>
           <span class="tag ${st.tag}">${st.label}</span><b>${fmtMoney(i.total)}</b></button>`; }) : html`<div class="empty">Zatím žádné faktury.</div>`}</div>
       </div>
-      <div>
-        <div class="card-title" style="margin:0 2px 8px"><h3>Cenové nabídky</h3><a class="btn small primary" href="#nabidka-nova">+ Nabídka</a></div>
-        <div class="list">${offers.length ? offers.map((o) => html`<a class="row" href="#nabidka-${o.id}">
-          <span class="main"><span class="title" style="font-size:16px">${o.no || 'koncept'} · ${displayName(cust.get(o.customerId) || {})}</span><span class="meta">${o.subject || 'bez předmětu'}</span></span>
-          <span class="tag ${OSTATE[o.status][1]}">${OSTATE[o.status][0]}</span><b>${fmtMoney(offerTotals(o).total)}</b><span class="chev">›</span></a>`) : html`<div class="empty">Zatím žádné nabídky.</div>`}</div>
-      </div>
-    </div>`);
+    <p class="sub" style="margin-top:12px">Cenové nabídky najdeš v <a href="#poptavky-nabidky">Poptávky → Nabídky</a>.</p>`);
   box.querySelectorAll('[data-bill]').forEach((b) => b.addEventListener('click', async () => {
     const ds = byCustomer.get(b.dataset.bill);
     const c = cust.get(b.dataset.bill);

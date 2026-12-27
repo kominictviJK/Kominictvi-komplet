@@ -3,6 +3,7 @@ import { all, byIndex } from '../db.js';
 import { draftsPanel, wireDrafts } from '../docactions.js';
 import { rememberCustomer } from '../search.js';
 import { KIND_LABEL } from '../planning.js';
+import { offerTotals, OFFER_STATE } from '../finance.js';
 import { periodState, photoStrip, wirePhotoClicks } from '../zakazky.js';
 import { getCustomer, saveCustomer, archiveCustomer, deleteCustomer, displayName, neighbours, salutation, TYPES, DELIVERY } from '../customers.js';
 import { dueState, nextCheck, DUE_TAG, FUEL_LABEL } from '../lhuty.js';
@@ -11,7 +12,9 @@ import { html, icon, fmtPhone, fmtDate, fmtMoney, parseIso, toast, modal } from 
 export async function render(el, { args, go }) {
   const c = await getCustomer(args[0]);
   if (!c) { el.innerHTML = String(html`<div class="card empty">Zákazník nenalezen. <a href="#zakaznici">Zpět na zákazníky</a></div>`); return; }
-  const [everyone, docs, inqAll, apAll] = await Promise.all([all('customers'), byIndex('documents', 'customerId', c.id), all('inquiries'), byIndex('appointments', 'customerId', c.id)]);
+  const [everyone, docs, inqAll, apAll, offAll] = await Promise.all([all('customers'), byIndex('documents', 'customerId', c.id), all('inquiries'), byIndex('appointments', 'customerId', c.id), all('offers')]);
+  const offers = offAll.filter((o) => o.customerId === c.id).sort((a, b) => (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt));
+  const offerById = new Map(offers.map((o) => [o.id, o]));
   // zakázky a poptávky zákazníka: otevřené / čekající + domluvené termíny
   const key = (q) => q.desiredDate || q.periodFrom || q.createdAt;
   const jobs = inqAll.filter((q) => q.customerId === c.id && ['open', 'waiting'].includes(q.stage)).sort((a, b) => key(a).localeCompare(key(b)));
@@ -52,15 +55,17 @@ export async function render(el, { args, go }) {
     </div>
 
     <div class="card jobs-card" style="margin-top:12px">
-      <div class="card-title"><h3>Zakázky a poptávky</h3><button class="btn small primary" data-act="new-job">+ Nová zakázka</button></div>
+      <div class="card-title"><h3>Zakázky, poptávky a nabídky</h3><span style="display:flex;gap:8px"><button class="btn small soft" data-act="new-offer">+ Cenová nabídka</button><button class="btn small primary" data-act="new-job">+ Nová zakázka</button></span></div>
       ${planned.map((a) => html`<div class="kv"><span><b>${fmtDate(parseIso(a.date))}${a.time ? ` · ${a.time}` : a.block ? ` · ${a.block}` : ''}</b><br><span class="sub">domluveno – ${KIND_LABEL[a.kind] || 'návštěva'}${a.note ? ` · ${a.note}` : ''}</span></span><span class="tag ok">v plánu</span></div>`)}
       ${jobs.map((q) => html`<div class="job-row" data-job="${q.id}">
         <div class="job-head"><span class="main"><b>${KIND_LABEL[q.kind] || q.kind}</b> ${q.desiredDate ? html`<span class="tag">${fmtDate(parseIso(q.desiredDate))}</span>` : q.periodLabel ? html`<span class="tag">${q.periodLabel}</span>` : ''}${periodState(q) === 'brzy' ? html` <span class="tag warn">čas domluvit termín</span>` : periodState(q) === 'po' ? html` <span class="tag bad">termín už minul</span>` : ''}${q.stage === 'waiting' ? html` <span class="tag">čeká na odpověď</span>` : ''}${q.price ? html` <span class="tag">${fmtMoney(q.price)}</span>` : ''}
-          ${q.note ? html`<br><span class="sub" style="white-space:pre-wrap">${q.note}</span>` : ''}</span>
-          <button class="btn small" data-edit-job="${q.id}">Upravit</button></div>
+          ${q.note || offerById.get(q.offerId)?.subject ? html`<br><span class="sub" style="white-space:pre-wrap">${q.note || offerById.get(q.offerId).subject}</span>` : ''}</span>
+          <span style="display:flex;gap:6px">${!q.offerId && q.kind !== 'kontrola' ? html`<button class="btn small soft" data-job-offer="${q.id}">+ Nabídka</button>` : ''}<button class="btn small" data-edit-job="${q.id}">Upravit</button></span></div>
         ${photoStrip(q.photos, { small: true })}
+        ${q.offerId && offerById.get(q.offerId) ? offerMini(offerById.get(q.offerId)) : ''}
       </div>`)}
-      ${!planned.length && !jobs.length ? html`<p class="sub" style="margin:0">Nic domluveného. Zakázku na později (např. vložka na jaro i s fotkami) přidáš tlačítkem nahoře.</p>` : ''}
+      ${(() => { const shown = new Set(jobs.map((q) => q.offerId).filter(Boolean)); const rest = offers.filter((o) => !shown.has(o.id)); return rest.length ? html`<div class="sub" style="margin:10px 0 0;font-weight:700">Další cenové nabídky</div>${rest.map(offerMini)}` : ''; })()}
+      ${!planned.length && !jobs.length && !offers.length ? html`<p class="sub" style="margin:0">Nic domluveného. Zakázku na později (např. vložka na jaro i s fotkami) nebo cenovou nabídku přidáš tlačítky nahoře.</p>` : ''}
     </div>
 
     <h2 style="margin:20px 0 10px">Objekty a komíny</h2>
@@ -87,6 +92,12 @@ export async function render(el, { args, go }) {
 
   wireDrafts(el, drafts, dNames, () => render(el, { args, go }));
   const reload = () => render(el, { args, go });
+  el.querySelector('[data-act="new-offer"]').addEventListener('click', () => go(`nabidka/nova/${c.id}`));
+  el.querySelectorAll('[data-job-offer]').forEach((b) => b.addEventListener('click', async () => {
+    const { startOffer } = await import('./nabidka.js');
+    const o = await startOffer({ customer: c, inquiry: jobs.find((q) => q.id === b.dataset.jobOffer) });
+    go(`nabidka/${o.id}`);
+  }));
   el.querySelector('[data-act="new-job"]').addEventListener('click', async () => {
     const { newInquiry } = await import('./poptavky.js');
     await newInquiry(reload, go, { customer: c, kind: 'ostatni' });
@@ -147,4 +158,10 @@ function objectCard(c, o, everyone, today) {
       })}
       ${nb.length ? html`<div class="kv"><span>Sousedé na ulici</span><span style="display:flex;flex-wrap:wrap;gap:6px">${nb.map((x) => html`<a class="tag" href="#karta-${x.customer.id}" style="text-decoration:none">${displayName(x.customer)} · ${x.object.address.street}</a>`)}</span></div>` : ''}
     </div>`;
+}
+
+// Řádek nabídky v kartě zákazníka
+function offerMini(o) {
+  const [l, t] = OFFER_STATE[o.status] || ['?', ''];
+  return html`<a class="offer-mini" href="#nabidka-${o.id}"><b>Nabídka ${o.no || '(koncept)'}</b><span class="sub" style="flex:1">${o.subject || 'bez předmětu'}</span><span class="tag ${t}">${l}</span><b>${fmtMoney(offerTotals(o).total)}</b><span class="chev">›</span></a>`;
 }

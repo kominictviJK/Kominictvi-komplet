@@ -509,3 +509,21 @@ label.chip input { accent-color: var(--bronze); }
 .photo-overlay .ph-count { position: absolute; bottom: calc(env(safe-area-inset-bottom) + 8px); color: rgba(255,255,255,.8); font-size: 14px; }
 .job-head { display: flex; align-items: flex-start; gap: 12px; }
 .job-head .main { flex: 1; min-width: 0; line-height: 1.6; }
+
+/* Poptávky a zakázky – přehledové dlaždice (zároveň záložky) */
+.ptiles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin: 4px 0 14px; }
+.ptile { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 12px 14px; border: 2px solid transparent; border-radius: 16px; background: var(--surface); box-shadow: 0 1px 2px rgba(31, 26, 21, 0.06); text-align: left; color: var(--ink); font-family: inherit; cursor: pointer; }
+.ptile .pt-label { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.ptile .pt-big { font-family: var(--head); font-size: 30px; font-weight: 600; line-height: 1.1; }
+.ptile .pt-sub { font-size: 13px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.ptile.on { border-color: var(--ink); background: var(--ink); color: #fff; }
+.ptile.on .pt-label { color: var(--gold); }
+.ptile.on .pt-sub { color: #D8CFC2; }
+.ptile.hot:not(.on) { border-color: var(--gold); }
+.jobgroup h3 .count, .card-title h3 .count { display: inline-block; min-width: 22px; padding: 0 7px; border-radius: 11px; background: rgba(31, 26, 21, 0.1); font-size: 13px; font-family: inherit; text-align: center; vertical-align: 2px; }
+.jobgroup.hot .list { border-left: 4px solid var(--gold); }
+.row.job .meta.tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+.row.job .meta.note { white-space: pre-wrap; margin-top: 3px; }
+.job-acts { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; flex-shrink: 0; }
+.offer-mini { display: flex; align-items: center; gap: 8px; padding: 6px 10px; margin-top: 6px; border-radius: 10px; background: var(--bg, #F6F2EC); text-decoration: none; color: inherit; font-size: 14px; }
+@media (max-width: 900px) { .ptiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }

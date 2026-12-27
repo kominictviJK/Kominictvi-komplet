@@ -51,6 +51,7 @@ export async function documentsToInvoice() {
 }
 
 // ---------- Nabídky ----------
+export const OFFER_STATE = { draft: ['koncept', ''], sent: ['odesláno', 'warn'], accepted: ['přijato', 'ok'], rejected: ['odmítnuto', 'bad'] };
 export async function createOffer(data) {
   const s = settings();
   const date = new Date();

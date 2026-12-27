@@ -38,7 +38,7 @@ const SUBPAGES = [
   { id: 'karta', parent: 'zakaznici', view: karta },
   { id: 'zakaznik', parent: 'zakaznici', view: zakaznikForm },
   { id: 'navsteva', parent: 'dnes', view: navsteva },
-  { id: 'nabidka', parent: 'finance', view: nabidka },
+  { id: 'nabidka', parent: 'poptavky', view: nabidka },
 ];
 const ALL = [...MENU, SETTINGS_ITEM, ...SUBPAGES];
 

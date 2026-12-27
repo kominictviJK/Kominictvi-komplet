@@ -1,10 +1,10 @@
 // Cenová nabídka – položky Práce / Materiál / Doprava, přirážka „jen pro tebe“, fotky, PDF a odeslání
-import { get, put, uid } from '../db.js';
+import { get, put, del, uid } from '../db.js';
 import { openPdfViewer } from '../pdfview.js';
 import { settings } from '../settings.js';
 import { displayName, salutation } from '../customers.js';
 import { createOffer, numberOffer, offerTotals, customerUnitPrice } from '../finance.js';
-import { createInquiry } from '../planning.js';
+import { createInquiry, updateInquiry, KIND_LABEL } from '../planning.js';
 import { buildOfferPdf } from '../pdf.js';
 import { podpis, sendOut } from '../share.js';
 import { pickCustomer, photoData } from './finance.js';
@@ -15,9 +15,10 @@ const GROUPS = [['prace', 'Práce'], ['material', 'Materiál'], ['doprava', 'Dop
 
 export async function render(el, { args, go }) {
   if (args[0] === 'nova') {
-    const c = await pickCustomer('Nabídka pro');
-    if (!c) { go('finance/faktury'); return; }
-    const o = await createOffer({ customerId: c.id, objectId: c.objects[0]?.id });
+    // #nabidka-nova (vybrat zákazníka) nebo #nabidka-nova-<id zákazníka> (z karty)
+    const c = args[1] ? await get('customers', args[1]) : await pickCustomer('Nabídka pro');
+    if (!c) { go('poptavky/nabidky'); return; }
+    const o = await startOffer({ customer: c });
     go(`nabidka/${o.id}`);
     return;
   }
@@ -33,10 +34,11 @@ function draw(el, o, c, go) {
   const save = () => put('offers', { ...o, pdf: null, updatedAt: new Date().toISOString() });
   el.innerHTML = String(html`
     <div class="page-head">
-      <a class="btn small" href="#finance-faktury">‹ Finance</a>
+      <a class="btn small" href="#poptavky-nabidky">‹ Nabídky</a>
       <h1>Nabídka ${o.no || '(koncept)'}</h1>
-      <span class="sub">${displayName(c)}</span>
+      <a class="sub" href="#karta-${c.id}">${displayName(c)} ›</a>
       <span class="grow"></span>
+      ${!o.no ? html`<button class="btn small" data-act="drop">Smazat koncept</button>` : ''}
       <button class="btn soft" data-act="preview">Náhled PDF</button>
       <button class="btn primary" data-act="send">Odeslat</button>
     </div>
@@ -84,7 +86,7 @@ function draw(el, o, c, go) {
         <div class="card">
           <h3 style="margin-bottom:8px">Stav nabídky</h3>
           <div class="chips">${[['draft', 'koncept'], ['sent', 'odesláno'], ['accepted', 'přijato'], ['rejected', 'odmítnuto']].map(([k, l]) => html`<button class="chip ${o.status === k ? 'on' : ''}" data-status="${k}">${l}</button>`)}</div>
-          ${o.status === 'accepted' ? html`<p class="sub">Zakázka je v Poptávkách → Ostatní práce, odtud ji naplánuješ.</p>` : ''}
+          ${o.status === 'accepted' ? html`<p class="sub">Zakázka je v Poptávkách → Zakázky (štítek „nabídka přijata“), odtud ji naplánuješ.</p>` : ''}
           <label class="field" style="margin-top:10px"><span>Platnost do</span><input class="input" type="date" id="o-valid" value="${o.validUntil}"></label>
         </div>
       </div>
@@ -131,13 +133,9 @@ function draw(el, o, c, go) {
     redraw();
   });
   el.querySelectorAll('[data-status]').forEach((b) => b.addEventListener('click', async () => {
-    const prev = o.status;
-    o.status = b.dataset.status;
-    if (o.status === 'accepted' && prev !== 'accepted') {
-      await createInquiry({ customerId: o.customerId, objectId: o.objectId, kind: 'ostatni', stage: 'open', note: `${o.subject || 'Zakázka'} – nabídka ${o.no || ''} přijata (${fmtMoney(offerTotals(o).total)})`, offerId: o.id });
-      toast('Zakázka přidána do Poptávek');
-    }
-    await save(); redraw();
+    await save();
+    Object.assign(o, await setOfferStatus(o, b.dataset.status));
+    redraw();
   }));
   const makePdf = async () => {
     await numberOffer(o);
@@ -146,6 +144,13 @@ function draw(el, o, c, go) {
     await put('offers', o);
     return pdf;
   };
+  el.querySelector('[data-act="drop"]')?.addEventListener('click', async () => {
+    const ok = await modal({ title: 'Smazat koncept nabídky?', body: '<p>Nabídka ještě nemá číslo, nic se nepřečísluje.</p>', actions: [{ label: 'Zrušit', value: false }, { label: 'Smazat', value: true, kind: 'danger' }] });
+    if (!ok) return;
+    await dropOffer(o);
+    toast('Koncept smazán');
+    go('poptavky/nabidky');
+  });
   el.querySelector('[data-act="preview"]').addEventListener('click', async () => {
     const pdf = await makePdf();
     openPdfViewer(pdf, `Nabídka ${o.no || '(koncept)'}`);
@@ -159,4 +164,47 @@ function draw(el, o, c, go) {
     if (await sendOut({ files: [file], text, title: `Cenová nabídka č. ${o.no}`, customer: c })) { o.status = o.status === 'draft' ? 'sent' : o.status; o.sentAt = new Date().toISOString(); await put('offers', o); }
     redraw();
   });
+}
+
+// Nová nabídka – vždy patří k zakázce (poptávce). Ze zakázky převezme předmět, popis a fotky;
+// bez zakázky (z karty / Nabídek) se zakázka založí sama, ať je všechno na jednom místě.
+export async function startOffer({ customer, inquiry = null }) {
+  let q = inquiry;
+  if (!q) q = await createInquiry({ customerId: customer.id, objectId: customer.objects[0]?.id, kind: 'ostatni', stage: 'open', note: '', photos: [], viaOffer: true });
+  const subject = q.kind && q.kind !== 'ostatni' && q.kind !== 'kontrola' ? KIND_LABEL[q.kind] : '';
+  const o = await createOffer({ customerId: q.customerId, objectId: q.objectId, inquiryId: q.id, subject, description: q.note || '', photos: (q.photos || []).slice(0, 3) });
+  await updateInquiry(q.id, { offerId: o.id });
+  return o;
+}
+
+// Změna stavu nabídky a dopad na zakázku: přijato → zakázka připravená k naplánování; odmítnuto → zakázku lze zrušit
+export async function setOfferStatus(o, status) {
+  const prev = o.status;
+  const upd = { ...o, status, updatedAt: new Date().toISOString() };
+  if (status === 'sent' && !upd.sentAt) upd.sentAt = new Date().toISOString();
+  await put('offers', upd);
+  const total = offerTotals(upd).total;
+  if (status === 'accepted' && prev !== 'accepted') {
+    if (upd.inquiryId && await get('inquiries', upd.inquiryId)) await updateInquiry(upd.inquiryId, { stage: 'open', offerAccepted: true, price: total, offerId: upd.id });
+    else {
+      const q = await createInquiry({ customerId: upd.customerId, objectId: upd.objectId, kind: 'ostatni', stage: 'open', note: `${upd.subject || 'Zakázka'} – nabídka ${upd.no || ''} přijata`, offerId: upd.id, offerAccepted: true, price: total });
+      upd.inquiryId = q.id; await put('offers', upd);
+    }
+    toast('Nabídka přijata – zakázku naplánuješ v Poptávkách → Zakázky');
+  }
+  if (status !== 'accepted' && prev === 'accepted' && upd.inquiryId) await updateInquiry(upd.inquiryId, { offerAccepted: false });
+  if (status === 'rejected' && prev !== 'rejected' && upd.inquiryId) {
+    const drop = await modal({ title: 'Nabídka odmítnuta', body: '<p>Zrušit i zakázku? (Když se zákazník může ještě rozmyslet, nech ji.)</p>', actions: [{ label: 'Nechat zakázku', value: false }, { label: 'Zrušit zakázku', value: true, kind: 'danger' }] });
+    if (drop) await updateInquiry(upd.inquiryId, { stage: 'lost', offerAccepted: false });
+  }
+  return upd;
+}
+
+// Smazání konceptu: zakázku založenou jen kvůli nabídce (bez popisu a fotek) zruší, jinak ji jen odpojí
+export async function dropOffer(o) {
+  await del('offers', o.id);
+  const q = o.inquiryId && await get('inquiries', o.inquiryId);
+  if (!q) return;
+  if (q.viaOffer && !q.note && !(q.photos || []).length && !q.price) await updateInquiry(q.id, { stage: 'lost', offerId: null });
+  else await updateInquiry(q.id, { offerId: null });
 }
