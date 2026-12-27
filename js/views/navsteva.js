@@ -192,8 +192,6 @@ const opts = (key, base, current) => {
   for (const c of [].concat(current || [])) if (c && typeof c === 'string' && !arr.includes(c) && !OTHERS.includes(c)) arr.push(c);
   return arr;
 };
-const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-const mic = (path) => (SpeechRec ? html`<button type="button" class="btn small soft" data-dictate="${path}" aria-label="Diktovat">${icon('mic')} Diktovat</button>` : '');
 const addCustom = (path, key, many = false) => html`<button type="button" class="chip add-custom" data-custom="${path}|${key}|${many ? 1 : 0}">+ vlastní</button>`;
 const one = (path, key, base, cur, text = (x) => x) => html`${opts(key, base, cur).map((x) => chipOne(path, x, text(x), cur))}${addCustom(path, key)}`;
 const many = (path, key, base, cur) => html`${opts(key, base, cur).map((x) => chipMany(path, x, x, cur))}${addCustom(path, key, true)}`;
@@ -215,17 +213,6 @@ function wire(box, ctx, redraw) {
     const arr = getPath(d, b.dataset.toggle) || [];
     setPath(d, b.dataset.toggle, arr.includes(v) ? arr.filter((x) => x !== v) : [...arr, v]);
     afterChange(d, b.dataset.toggle); save(); keep();
-  }));
-  box.querySelectorAll('[data-dictate]').forEach((b) => b.addEventListener('click', () => {
-    const path = b.dataset.dictate;
-    const field = box.querySelector(`[data-bind="${path}"]`);
-    if (b._rec) { b._rec.stop(); return; }
-    const base = field.value ? `${field.value.trim()} ` : '';
-    const rec = new SpeechRec(); rec.lang = 'cs-CZ'; rec.continuous = true; rec.interimResults = true; b._rec = rec;
-    rec.onresult = (e) => { field.value = base + [...e.results].map((r) => r[0].transcript).join(' '); setPath(d, path, field.value); };
-    rec.onend = () => { b._rec = null; b.classList.remove('primary'); save(); };
-    rec.onerror = () => toast('Diktování nešlo – použij mikrofon na klávesnici');
-    rec.start(); b.classList.add('primary');
   }));
   box.querySelector('[data-act="show-part"]')?.addEventListener('click', () => { d.site.__showPart = true; keep(); });
   box.querySelectorAll('[data-custom]').forEach((b) => b.addEventListener('click', async () => {
@@ -278,7 +265,7 @@ function stepForm(box, ctx) {
     </div>
     ${photoCard(d)}
     <div class="card" style="margin-top:12px">
-      <label class="field"><span>Interní poznámka (netiskne se)</span><textarea id="i-note" data-bind="note" placeholder="Jen pro tebe, např. co nabídnout příště">${d.note}</textarea></label>${mic('note')}
+      <label class="field"><span>Interní poznámka (netiskne se)</span><textarea id="i-note" data-bind="note" placeholder="Jen pro tebe, např. co nabídnout příště">${d.note}</textarea></label>
     </div>
   `);
   const redraw = () => stepForm(box, ctx);
@@ -424,7 +411,7 @@ function reportForm(site) {
       ${frow('Zakryté části', html`<div class="chips">${chipBool('site.hidden', site.hidden !== false, 'Odstavec o nepřístupných prostupech konstrukcemi')}</div>
         <p class="sub" style="margin:6px 0 0">Vypni jen u venkovního komínu viditelného celého nebo u hrubé stavby.</p>`)}
       ${frow('Poznámky', html`<div class="chips">${many('site.notes', 'notes', NOTE_CHIPS, site.notes)}</div>
-        <div class="inline" style="margin-top:8px">${inp('site.noteText', site.noteText, { ph: 'vlastní poznámka na zprávu (tiskne se)' })}${mic('site.noteText')}</div>`)}
+        <div class="inline" style="margin-top:8px">${inp('site.noteText', site.noteText, { ph: 'vlastní poznámka na zprávu (tiskne se)' })}</div>`)}
     </div>`;
 }
 
@@ -492,7 +479,7 @@ function chimneyForm(k, i, total, site = {}) {
       <div class="desc-preview">
         <div class="card-title"><h3>Popis komínu na zprávě</h3>${k.descOverride ? html`<button class="btn small" data-desc-auto="${i}">Vrátit automatický</button>` : html`<button class="btn small soft" data-desc-edit="${i}">Upravit ručně</button>`}</div>
         ${k.descOverride
-          ? html`<textarea class="input" rows="6" data-bind="${p}.descOverride">${k.descOverride}</textarea><div class="inline" style="margin-top:4px"><span class="sub">Každý řádek = jedna odrážka. Ruční text se příště převezme.</span>${mic(`${p}.descOverride`)}</div>`
+          ? html`<textarea class="input" rows="6" data-bind="${p}.descOverride">${k.descOverride}</textarea><div class="inline" style="margin-top:4px"><span class="sub">Každý řádek = jedna odrážka. Ruční text se příště převezme.</span></div>`
           : html`<ul>${chimneyBullets(k, site).map((x) => html`<li>${x}</li>`)}${accessBullets(k).map((x) => html`<li class="sub">${x}</li>`)}</ul>`}
       </div>
 

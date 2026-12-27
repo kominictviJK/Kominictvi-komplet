@@ -1,9 +1,8 @@
-// Poznámky pro úpravy aplikace: co tě v praxi zarazilo nebo napadlo (text, diktování, snímky obrazovky)
+// Poznámky pro úpravy aplikace: co tě v praxi zarazilo nebo napadlo (text, snímky obrazovky)
 import { all, put, del, uid } from './db.js';
 import { APP_VERSION } from './version.js';
 import { html, icon, toast, fmtDate } from './ui.js';
 
-const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
 const SCREEN = { dnes: 'Dnes', poptavky: 'Poptávky', kalendar: 'Kalendář', zakaznici: 'Zákazníci', karta: 'Karta zákazníka', zakaznik: 'Úprava zákazníka', navsteva: 'Návštěva / zpráva', mapa: 'Mapa', historie: 'Historie', finance: 'Finance', nabidka: 'Nabídka', nastaveni: 'Nastavení' };
 export const screenName = (route) => SCREEN[(route || '').replace(/^#/, '').split(/[-/]/)[0]] || 'Dnes';
 
@@ -25,7 +24,6 @@ export async function openNoteForm() {
       <p class="sub" style="margin-top:-4px">Co tě zarazilo nebo napadlo – obrazovka: <b>${screenName(route)}</b>. Pošleš mi to pak všechno najednou.</p>
       <label class="field"><textarea id="nt-text" rows="5" placeholder="Např. nemohl jsem najít zákazníka, chybí kolonka na…">${st.text}</textarea></label>
       <div class="row-btns" style="margin-top:8px">
-        ${SpeechRec ? html`<button type="button" class="btn soft" data-act="dict">${icon('mic')} Diktovat</button>` : ''}
         <label class="btn soft">Přiložit snímek obrazovky<input type="file" accept="image/*" multiple id="nt-img" hidden></label>
       </div>
       ${st.photos.length ? html`<div class="note-thumbs">${st.photos.map((p, i) => html`<span><img src="${p}" alt="Snímek ${i + 1}"><button type="button" data-rm="${i}" aria-label="Odebrat">✕</button></span>`)}</div>` : ''}
@@ -37,16 +35,6 @@ export async function openNoteForm() {
     root.querySelector('[data-cancel]').addEventListener('click', () => { root.innerHTML = ''; });
     root.querySelector('#nt-img').addEventListener('change', async (e) => { for (const f of e.target.files) st.photos.push(await shrink(f)); draw(); });
     root.querySelectorAll('[data-rm]').forEach((b) => b.addEventListener('click', () => { st.photos.splice(Number(b.dataset.rm), 1); draw(); }));
-    root.querySelector('[data-act="dict"]')?.addEventListener('click', (e) => {
-      const b = e.currentTarget;
-      if (b._rec) { b._rec.stop(); return; }
-      const base = ta.value ? `${ta.value.trim()} ` : '';
-      const rec = new SpeechRec(); rec.lang = 'cs-CZ'; rec.continuous = true; rec.interimResults = true; b._rec = rec;
-      rec.onresult = (ev) => { ta.value = base + [...ev.results].map((r) => r[0].transcript).join(' '); st.text = ta.value; };
-      rec.onend = () => { b._rec = null; b.classList.remove('primary'); };
-      rec.onerror = () => toast('Diktování nešlo – použij mikrofon na klávesnici');
-      rec.start(); b.classList.add('primary');
-    });
     root.querySelector('[data-save]').addEventListener('click', async () => {
       if (!st.text.trim() && !st.photos.length) { toast('Napiš aspoň pár slov'); return; }
       await put('notes', { id: uid('nt_'), text: st.text.trim(), photos: st.photos, route, screen: screenName(route), version: APP_VERSION, createdAt: new Date().toISOString(), done: false });

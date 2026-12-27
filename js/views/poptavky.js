@@ -17,7 +17,6 @@ import { fill, dayPhrase, blockPhrase } from '../texts.js';
 import { html, icon, toast, modal, isoDate, parseIso, fmtDayLong, fmtDateShort, fmtPhone, fmtMoney, monthName, monthShort } from '../ui.js';
 
 const state = { tab: 'kontroly', ktab: null, ofilter: 'aktivni', selected: new Set(), ksel: new Set() };
-const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
 
 export async function render(el, { args, go }) {
   if (args[0]) {
@@ -68,12 +67,12 @@ export async function render(el, { args, go }) {
   el.querySelector('[data-act="add"]').addEventListener('click', async () => {
     const v = await modal({ title: 'Přidat', body: '<p class="sub" style="margin-top:0">Co chceš přidat?</p>', actions: [
       { label: 'Novou poptávku (napsat)', value: 'new', kind: 'primary' },
-      ...(hasAi() ? [{ label: 'Poptávku ze zprávy nebo screenshotu', value: 'ai' }, { label: 'Poptávku hlasem', value: 'voice' }] : []),
+      ...(hasAi() ? [{ label: 'Poptávku ze zprávy nebo screenshotu', value: 'ai' }] : []),
       { label: 'Cenovou nabídku', value: 'offer' },
       { label: 'Výjezd do obcí', value: 'trip' },
     ] });
     if (v === 'new') newInquiry(rerender, go);
-    else if (v === 'ai' || v === 'voice') fromMessage(rerender, go, { voice: v === 'voice' });
+    else if (v === 'ai') fromMessage(rerender, go);
     else if (v === 'offer') go('nabidka/nova');
     else if (v === 'trip') newTrip(rerender);
   });
@@ -429,32 +428,17 @@ function tabTrips(box, days, rerender) {
 
 
 // Poptávka ze zprávy: vložený text nebo screenshot (SMS, WhatsApp, Messenger…) → AI vyplní
-async function fromMessage(done, go, { voice = false } = {}) {
+async function fromMessage(done, go) {
   const r = await modal({
-    title: 'Poptávka ze zprávy nebo hlasem',
-    body: String(html`<p class="sub" style="margin-top:0">Vlož text zprávy, přidej screenshot, nebo poptávku nadiktuj („Novák, Hnojice 45, kotel na uhlí, chce odpoledne příští týden, 777 123 456“). Aplikace najde jméno, adresu, telefon a co zákazník chce. Potvrzení termínu od obce rovnou založí výjezd.</p>
+    title: 'Poptávka ze zprávy',
+    body: String(html`<p class="sub" style="margin-top:0">Vlož text zprávy nebo přidej screenshot, případně poptávku napiš vlastními slovy („Novák, Hnojice 45, kotel na uhlí, chce odpoledne příští týden, 777 123 456“). Aplikace najde jméno, adresu, telefon a co zákazník chce. Potvrzení termínu od obce rovnou založí výjezd.</p>
       <label class="field"><span>Text zprávy</span><textarea id="fm-t" rows="5" placeholder="Dobrý den, potřeboval bych vyčistit komín…"></textarea></label>
       <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:10px">
-        ${SpeechRec ? html`<button type="button" class="btn soft" id="fm-mic">${icon('mic')} Diktovat</button>` : ''}
-        <label class="btn soft">Přidat screenshot<input type="file" accept="image/*" id="fm-i" hidden></label> <span class="sub" id="fm-n">${SpeechRec ? '' : 'Diktovat jde i mikrofonem na klávesnici.'}</span>
+        <label class="btn soft">Přidat screenshot<input type="file" accept="image/*" id="fm-i" hidden></label> <span class="sub" id="fm-n"></span>
       </div>`),
     actions: [{ label: 'Zrušit', value: null }, { label: 'Přečíst', kind: 'primary', value: async (root) => ({ text: root.querySelector('#fm-t').value.trim(), file: root.querySelector('#fm-i').files?.[0] || null }) }],
     onOpen: (root) => {
       root.querySelector('#fm-i').addEventListener('change', (e) => { root.querySelector('#fm-n').textContent = e.target.files?.[0] ? '✓ screenshot přidán' : ''; });
-      const mic = root.querySelector('#fm-mic');
-      if (!mic) return;
-      if (voice) setTimeout(() => mic.click(), 50);
-      let rec = null;
-      mic.addEventListener('click', () => {
-        if (rec) { rec.stop(); return; }
-        const ta = root.querySelector('#fm-t');
-        const base = ta.value ? `${ta.value.trim()} ` : '';
-        rec = new SpeechRec(); rec.lang = 'cs-CZ'; rec.continuous = true; rec.interimResults = true;
-        rec.onresult = (e) => { ta.value = base + [...e.results].map((r) => r[0].transcript).join(' '); };
-        rec.onend = () => { rec = null; mic.classList.remove('primary'); mic.lastChild.textContent = ' Diktovat'; };
-        rec.onerror = (e) => { root.querySelector('#fm-n').textContent = e.error === 'not-allowed' ? 'Povol mikrofon v nastavení Safari.' : 'Diktování nešlo – zkus mikrofon na klávesnici.'; };
-        rec.start(); mic.classList.add('primary'); mic.lastChild.textContent = ' Hotovo';
-      });
     },
   });
   if (!r || (!r.text && !r.file)) return;
