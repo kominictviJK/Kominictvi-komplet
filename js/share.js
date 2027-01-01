@@ -83,3 +83,56 @@ export async function sendOut({ files, text, title, customer }) {
 
 // Měsíce v 6. pádu („v říjnu 2027“)
 export const MONTH_LOC = ['lednu', 'únoru', 'březnu', 'dubnu', 'květnu', 'červnu', 'červenci', 'srpnu', 'září', 'říjnu', 'listopadu', 'prosinci'];
+
+// ---------- Napsat vlastní e-mail zákazníkovi (z karty) ----------
+const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+export function mailtoUrl(to, subject, body) {
+  return `mailto:${encodeURIComponent(to || '')}?subject=${encodeURIComponent(subject || '')}&body=${encodeURIComponent(body || '')}`;
+}
+// Vrací { to, subject, body } když se e-mail odeslal / otevřel, jinak null
+export async function composeEmail(customer, { subject = '', body = null } = {}) {
+  const start = body ?? `${salutation(customer)}\n\n\n\nS pozdravem\n${podpis()}`;
+  const helper = hasHelper();
+  const read = (root) => ({
+    to: root.querySelector('#m-to').value.trim(),
+    subject: root.querySelector('#m-subj').value.trim(),
+    body: root.querySelector('#m-body').value,
+    files: [...(root.querySelector('#m-files')?.files || [])],
+  });
+  const res = await modal({
+    title: 'Napsat e-mail',
+    body: `
+      <label class="field"><span>Komu</span><input id="m-to" type="email" inputmode="email" autocomplete="off" value="${esc(customer.email)}" placeholder="e-mail zákazníka"></label>
+      <label class="field" style="margin-top:10px"><span>Předmět</span><input id="m-subj" value="${esc(subject)}" placeholder="např. Termín kontroly komínu"></label>
+      <label class="field" style="margin-top:10px"><span>Text</span><textarea id="m-body" style="min-height:220px">${esc(start)}</textarea></label>
+      ${helper ? `<label class="field" style="margin-top:10px"><span>Příloha (fotky, PDF – nepovinné)</span><input id="m-files" type="file" multiple accept="image/*,application/pdf"></label>
+      <p class="sub" style="margin:8px 0 0">Odejde z ${esc(settings().firma.email)}.</p>` : '<p class="sub" style="margin:8px 0 0">Otevře se v aplikaci Mail, kde e-mail odešleš. (Přímé odesílání z aplikace jde po nastavení pomocníka Google.)</p>'}`,
+    onOpen: (root) => {
+      const t = root.querySelector('#m-body');
+      const pos = start.indexOf('\n\n') + 2; // kurzor pod oslovení
+      if (!root.querySelector('#m-to').value) root.querySelector('#m-to').focus();
+      else { t.focus(); t.setSelectionRange(pos, pos); }
+    },
+    actions: [
+      { label: 'Zrušit', value: null },
+      ...(helper ? [{ label: 'Otevřít v Mailu', value: (r) => ({ ...read(r), how: 'mail' }) }] : []),
+      { label: helper ? 'Odeslat' : 'Otevřít v Mailu', value: (r) => ({ ...read(r), how: helper ? 'send' : 'mail' }), kind: 'primary' },
+    ],
+  });
+  if (!res) return null;
+  if (!res.to || !/^\S+@\S+\.\S+$/.test(res.to)) { toast('Chybí nebo nesedí e-mailová adresa'); return composeEmail({ ...customer, email: res.to }, { subject: res.subject, body: res.body }); }
+  if (res.how === 'send') {
+    try {
+      toast('Odesílám…');
+      await sendEmail({ to: res.to, subject: res.subject || `${settings().firma.znacka}`, body: res.body, files: res.files });
+      toast(`Odesláno na ${res.to}`);
+      return { ...res, sent: true };
+    } catch (e) {
+      const again = await modal({ title: 'E-mail se nepodařilo odeslat', body: `<p>${esc(e.message)}</p><p class="sub">Třeba není signál. Můžeš ho otevřít v aplikaci Mail (přílohy tam přidáš ručně).</p>`, actions: [{ label: 'Zavřít', value: false }, { label: 'Otevřít v Mailu', value: true, kind: 'primary' }] });
+      if (!again) return null;
+      res.how = 'mail';
+    }
+  }
+  location.href = mailtoUrl(res.to, res.subject, res.body);
+  return { ...res, sent: false };
+}

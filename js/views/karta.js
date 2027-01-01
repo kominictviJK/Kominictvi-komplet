@@ -45,7 +45,8 @@ export async function render(el, { args, go }) {
         <div class="card-title"><h3>Kontakt</h3><span class="sub">${DELIVERY[c.delivery] ? `zprávy posílat: ${DELIVERY[c.delivery]}` : ''}</span><span class="grow"></span><button type="button" class="btn small soft" data-copy="${allInfo(c)}" data-copy-what="Všechny údaje">${icon('copy')} Kopírovat vše</button></div>
         <div class="kv"><span>Jméno</span><b class="grow">${displayName(c)}</b>${copyBtn(displayName(c), 'Jméno')}</div>
         ${(c.phones || []).filter(Boolean).map((p) => html`<div class="kv"><span>Telefon</span><a class="phone grow" href="tel:${p.replace(/\s/g, '')}">${fmtPhone(p)}</a>${copyBtn(fmtPhone(p), 'Telefon')}</div>`)}
-        ${c.email ? html`<div class="kv"><span>E-mail</span><b class="grow">${c.email}</b>${copyBtn(c.email, 'E-mail')}</div>` : ''}
+        ${c.email ? html`<div class="kv"><span>E-mail</span><b class="grow">${c.email}</b><button type="button" class="btn small soft" data-act="mail">Napsat e-mail</button>${copyBtn(c.email, 'E-mail')}</div>`
+          : html`<div class="kv"><span>E-mail</span><span class="sub grow">není</span><button type="button" class="btn small soft" data-act="mail">Napsat e-mail</button></div>`}
         ${c.ico ? html`<div class="kv"><span>IČO</span><b class="grow">${c.ico}</b>${copyBtn(c.ico, 'IČO')}</div>` : ''}
         ${c.source ? html`<div class="kv"><span>Zdroj</span><b>${c.source}</b></div>` : ''}
         <div class="kv"><span>Oslovení v SMS</span><span class="sub">${salutation(c)}</span></div>
@@ -79,6 +80,8 @@ export async function render(el, { args, go }) {
       <div class="card-title"><h3>Historie</h3><span class="sub">zprávy, protokoly, doklady, faktury</span></div>
       ${docs.length ? docs.sort((a, b) => (b.date + b.createdAt).localeCompare(a.date + a.createdAt)).map((d) => html`<a class="kv" href="#navsteva-${d.id}" style="text-decoration:none;color:inherit"><span>${fmtDate(parseIso(d.date))}</span><b style="flex-grow:1">${d.status === 'final' ? `${{ doklad: 'Doklad', protokol: 'Protokol' }[d.kind] || 'Zpráva'} ${d.no}` : 'Rozpracovaná návštěva'}</b><span class="sub">${d.title || ''}</span>${d.status === 'final' ? '' : html`<span class="tag warn">dokončit</span>`}<span class="chev">›</span></a>`)
         : (c.history || []).length ? '' : html`<p class="sub" style="margin:0">Zatím žádné dokumenty. Po první návštěvě se tu objeví zprávy a doklady.</p>`}
+      ${(c.mails || []).length ? html`<div class="sub" style="margin:10px 0 4px;font-weight:700">Napsané e-maily</div>
+        ${[...c.mails].reverse().map((m) => html`<div class="kv"><span>${fmtDate(new Date(m.date))}</span><span class="grow"><b>${m.subject || '(bez předmětu)'}</b><br><small class="sub">${m.to} · ${m.how}</small></span></div>`)}` : ''}
       ${(c.history || []).length ? html`<div class="sub" style="margin:10px 0 4px;font-weight:700">Dřívější návštěvy (před aplikací)</div>
         ${[...c.history].sort((a, b) => (b.date || '').localeCompare(a.date || '')).map((h) => html`<div class="kv" style="align-items:flex-start"><span>${h.date ? fmtDate(parseIso(h.date)) : '—'}</span><span style="flex-grow:1;white-space:pre-wrap">${h.text}${h.source ? html`<br><small class="sub">${h.source}</small>` : ''}</span></div>`)}` : ''}
     </div>
@@ -134,6 +137,17 @@ export async function render(el, { args, go }) {
     if (!(await confirmDeleteCustomer(c, modal))) return;
     toast('Zákazník smazán (do 30 dní ho vrátíš z koše)');
     go('zakaznici');
+  });
+  el.querySelector('[data-act="mail"]').addEventListener('click', async () => {
+    const { composeEmail } = await import('../share.js');
+    const r = await composeEmail(c);
+    if (!r) return;
+    const fresh = await getCustomer(c.id);
+    if (!fresh.email && r.to) fresh.email = r.to; // adresa zadaná při psaní se uloží do karty
+    fresh.mails = [...(fresh.mails || []), { date: new Date().toISOString(), to: r.to, subject: r.subject, how: r.sent ? 'odesláno z aplikace' : 'otevřeno v Mailu' }].slice(-50);
+    await saveCustomer(fresh);
+    if (!c.email && r.to) toast(`E-mail ${r.to} uložen do karty`);
+    window.dispatchEvent(new HashChangeEvent('hashchange')); // překreslit kartu (záznam v Historii), stejné místo
   });
   el.querySelector('[data-act="more"]').addEventListener('click', async () => {
     const v = await modal({ title: displayName(c), actions: [{ label: 'Upravit údaje', value: 'edit' }, { label: c.archived ? 'Vrátit z archivu' : 'Archivovat', value: 'archive' }, { label: 'Smazat zákazníka', value: 'delete', kind: 'danger' }] });
