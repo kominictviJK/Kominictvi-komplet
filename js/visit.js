@@ -205,6 +205,7 @@ export async function finalize(draft, pdfBuilder) {
     for (const k of doc.chimneys) {
       let ck = obj.chimneys.find((x) => x.id === k.id);
       if (!ck) { ck = { id: k.id, label: k.label }; obj.chimneys.push(ck); }
+      delete ck.intervalMonths; // platnost z importu platí jen do první kontroly v aplikaci
       Object.assign(ck, {
         fuel: k.fuel, condensing: k.condensing, lastCheck: doc.date, body: k.body, liner: k.liner,
         revisionNo: k.revisionMissing ? '' : k.revisionNo, height: k.height,

@@ -226,6 +226,7 @@ async function renderData(box, s, rerender) {
   const last = await lastBackup();
   const est = await navigator.storage?.estimate?.().catch(() => null);
   const persisted = await navigator.storage?.persisted?.().catch(() => false);
+  const imports = await (await import('../importer.js')).listImports();
   box.innerHTML = String(html`
     <div class="page-head"><h2>Data a bezpečnost</h2></div>
     <div class="card">
@@ -238,6 +239,13 @@ async function renderData(box, s, rerender) {
         <button class="btn soft" data-act="reset">Obnovit zkušební data</button>
         <button class="btn primary" data-act="golive">Přepnout na ostrý provoz…</button>
       </div>` : ''}
+    </div>
+    <div class="card">
+      <div class="card-title"><h3>Import zákazníků a poptávek</h3>${imports.length ? html`<span class="tag ok">${imports.length} ${imports.length === 1 ? 'import' : 'importy'}</span>` : ''}</div>
+      <p class="sub" style="margin-top:0">Nahraje soubor s tvými zákazníky, zakázkami a lhůtami (připravený z Poptávek a tržeb na Macu). Přidá se k tomu, co v aplikaci je – nic jiného se nesmaže. ${s.rezim.zkusebni ? 'Teď ve zkušebním režimu: při přepnutí na ostrý provoz s volbou „ponechat vlastní zákazníky“ import zůstane.' : ''}</p>
+      ${imports.map((im) => html`<div class="kv"><span>${fmtDate(new Date(im.at))}</span><span style="flex-grow:1"><b>${im.label}</b><br><small class="sub">${im.customers} zákazníků · ${im.inquiries} poptávek${im.trial ? ' · zkušební' : ''}</small></span><button class="btn small danger" data-imp-del="${im.set}">Smazat import</button></div>`)}
+      <label class="btn primary" style="margin-top:8px">Nahrát soubor importu…<input type="file" id="imp-file" accept=".json,.kominictvi-import,application/json" hidden></label>
+      <p class="sub" id="imp-status" style="margin-bottom:0"></p>
     </div>
     <div class="card">
       <div class="card-title"><h3>Koš</h3><span class="sub">smazané položky jde 30 dní obnovit</span></div>
@@ -273,6 +281,48 @@ async function renderData(box, s, rerender) {
     </div>
     <p class="sub">Verze aplikace ${APP_VERSION}</p>
   `);
+  box.querySelector('#imp-file')?.addEventListener('change', async (e) => {
+    const f = e.target.files[0]; e.target.value = '';
+    if (!f) return;
+    const I = await import('../importer.js');
+    const st = box.querySelector('#imp-status');
+    st.textContent = 'Čtu soubor…';
+    let data;
+    try { data = await I.readImportFile(f); } catch (err) { st.textContent = ''; toast(err.message); return; }
+    const sum = I.importSummary(data);
+    const ex = await I.existingImport(data.set);
+    const demoCount = (await all('customers')).filter((c) => c.demo === true).length;
+    st.textContent = '';
+    const body = `<p><b>${data.label || 'Import'}</b></p>
+      <ul style="margin:6px 0 10px 18px;padding:0;line-height:1.6">
+        <li>${sum.customers} zákazníků (z toho ${sum.withCheck} s datem poslední kontroly → lhůta a Oslovit)</li>
+        <li>${sum.jobs} zakázek do Poptávek → Práce a nabídky${sum.checks ? `, ${sum.checks} kontrol k domluvení` : ''}</li>
+        <li>${sum.revize} výchozích revizí (štítek „výchozí revize“) · ${sum.obce} obcí se starostou</li>
+        <li>${sum.verify} se štítkem „k ověření“ · ${sum.photos} fotek</li>
+      </ul>
+      ${ex.customers ? `<p class="sub">Tento import už v aplikaci je (${ex.customers} zákazníků). Stará verze se nahradí novou.</p>` : ''}
+      ${demoCount ? `<label style="display:flex;gap:10px;align-items:flex-start;margin-top:8px"><input type="checkbox" id="imp-demo" checked style="width:22px;height:22px;flex-shrink:0"><span>Skrýt ukázková (vymyšlená) data – ${demoCount} ukázkových zákazníků se smaže, ať se nepletou s tvými. Vrátíš je tlačítkem „Obnovit zkušební data“.</span></label>` : ''}`;
+    // stav zaškrtnutí se čte průběžně – okno se po ťuknutí hned zavře
+    let removeDemo = demoCount > 0;
+    const onCh = (ev) => { if (ev.target?.id === 'imp-demo') removeDemo = ev.target.checked; };
+    document.addEventListener('change', onCh);
+    const ok = await modal({ title: 'Nahrát import?', body, actions: [{ label: 'Zrušit', value: false }, { label: ex.customers ? 'Nahradit import' : 'Nahrát', value: true, kind: 'primary' }] });
+    document.removeEventListener('change', onCh);
+    if (!ok) return;
+    st.textContent = 'Nahrávám…';
+    try {
+      const r = await I.applyImport(data, { replace: true, removeDemo });
+      toast(`Nahráno: ${r.customers} zákazníků, ${r.inquiries} poptávek`);
+    } catch (err) { toast(`Import se nepovedl: ${err.message}`); }
+    rerender();
+  });
+  box.querySelectorAll('[data-imp-del]').forEach((b) => b.addEventListener('click', async () => {
+    const ok = await modal({ title: 'Smazat import?', body: '<p>Smažou se zákazníci a poptávky z tohoto importu (i úpravy, které jsi u nich udělal). Ostatní data zůstanou. Potom můžeš nahrát opravenou verzi.</p>', actions: [{ label: 'Zrušit', value: false }, { label: 'Smazat import', value: true, kind: 'danger' }] });
+    if (!ok) return;
+    const n = await (await import('../importer.js')).removeImport(b.dataset.impDel);
+    toast(`Smazáno ${n} zákazníků z importu`);
+    rerender();
+  }));
   box.querySelector('[data-act="demo"]')?.addEventListener('click', async () => {
     const ok = await modal({ title: 'Naplnit půl rokem provozu?', body: '<p>Nahraje se asi 660 vymyšlených zákazníků a půl roku práce: návštěvy, zprávy, doklady za frézování, protokoly, faktury, nabídky, náklady, poptávky, výjezdy a plán na další tři týdny. Fotky ne.</p><p class="sub">Dosavadní zkušební data se nahradí. Zákazníci, které jsi zadal sám, zůstanou. Všechno zmizí při přepnutí na ostrý provoz. PDF se u ukázkových zpráv vytvoří až při otevření.</p>', actions: [{ label: 'Zrušit', value: false }, { label: 'Naplnit', value: true, kind: 'primary' }] });
     if (!ok) return;

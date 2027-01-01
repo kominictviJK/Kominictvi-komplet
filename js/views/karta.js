@@ -47,6 +47,8 @@ export async function render(el, { args, go }) {
         ${c.ico ? html`<div class="kv"><span>IČO</span><b>${c.ico}</b></div>` : ''}
         ${c.source ? html`<div class="kv"><span>Zdroj</span><b>${c.source}</b></div>` : ''}
         <div class="kv"><span>Oslovení v SMS</span><span class="sub">${salutation(c)}</span></div>
+        ${(c.contacts || []).map((p) => html`<div class="kv"><span>${p.role || 'Kontakt'}</span><span style="flex-grow:1"><b>${p.name || ''}</b>${p.phone ? html` · <a class="phone" href="tel:${p.phone.replace(/\s/g, '')}">${fmtPhone(p.phone)}</a>` : ''}${p.note ? html`<br><small class="sub">${p.note}</small>` : ''}</span></div>`)}
+        ${c.driveFolder ? html`<div class="kv"><span>Archiv</span><a class="btn small soft" href="${driveUrl(c.driveFolder)}" target="_blank" rel="noopener">Fotky a zprávy na Google Disku ›</a></div>` : ''}
       </div>
       <div class="card">
         <div class="card-title"><h3>Poznámka</h3><span class="sub">jen pro tebe, na dokumenty se netiskne</span></div>
@@ -74,10 +76,13 @@ export async function render(el, { args, go }) {
     <div class="card" style="margin-top:12px">
       <div class="card-title"><h3>Historie</h3><span class="sub">zprávy, protokoly, doklady, faktury</span></div>
       ${docs.length ? docs.sort((a, b) => (b.date + b.createdAt).localeCompare(a.date + a.createdAt)).map((d) => html`<a class="kv" href="#navsteva-${d.id}" style="text-decoration:none;color:inherit"><span>${fmtDate(parseIso(d.date))}</span><b style="flex-grow:1">${d.status === 'final' ? `${{ doklad: 'Doklad', protokol: 'Protokol' }[d.kind] || 'Zpráva'} ${d.no}` : 'Rozpracovaná návštěva'}</b><span class="sub">${d.title || ''}</span>${d.status === 'final' ? '' : html`<span class="tag warn">dokončit</span>`}<span class="chev">›</span></a>`)
-        : html`<p class="sub" style="margin:0">Zatím žádné dokumenty. Po první návštěvě se tu objeví zprávy a doklady.</p>`}
+        : (c.history || []).length ? '' : html`<p class="sub" style="margin:0">Zatím žádné dokumenty. Po první návštěvě se tu objeví zprávy a doklady.</p>`}
+      ${(c.history || []).length ? html`<div class="sub" style="margin:10px 0 4px;font-weight:700">Dřívější návštěvy (před aplikací)</div>
+        ${[...c.history].sort((a, b) => (b.date || '').localeCompare(a.date || '')).map((h) => html`<div class="kv" style="align-items:flex-start"><span>${h.date ? fmtDate(parseIso(h.date)) : '—'}</span><span style="flex-grow:1;white-space:pre-wrap">${h.text}${h.source ? html`<br><small class="sub">${h.source}</small>` : ''}</span></div>`)}` : ''}
     </div>
     ${(() => {
-      const withPh = docs.filter((d) => d.status === 'final' && d.photos?.length).sort((a, b) => b.date.localeCompare(a.date))[0];
+      const withPh = docs.filter((d) => d.status === 'final' && d.photos?.length).sort((a, b) => b.date.localeCompare(a.date))[0]
+        || ((c.lastPhotos || []).length ? { date: c.lastPhotos[0].date, photos: c.lastPhotos } : null);
       return withPh ? html`<div class="card" style="margin-top:12px">
         <div class="card-title"><h3>Fotky z poslední kontroly</h3><span class="sub">${fmtDate(parseIso(withPh.date))} · ${withPh.photos.length} ${withPh.photos.length === 1 ? 'fotka' : withPh.photos.length < 5 ? 'fotky' : 'fotek'}</span></div>
         <div class="photo-grid">${[...withPh.photos].sort((a, b) => (a.tag || 'ž').localeCompare(b.tag || 'ž', 'cs')).map((ph) => html`<figure><img src="${ph.data}" alt="${ph.tag || 'fotka'}" data-phview style="cursor:zoom-in"><figcaption><b>${ph.tag || 'bez štítku'}</b>${ph.note ? html`<span class="sub" style="width:100%">${ph.note}</span>` : ''}</figcaption></figure>`)}</div>
@@ -164,4 +169,10 @@ function objectCard(c, o, everyone, today) {
 function offerMini(o) {
   const [l, t] = OFFER_STATE[o.status] || ['?', ''];
   return html`<a class="offer-mini" href="#nabidka-${o.id}"><b>Nabídka ${o.no || '(koncept)'}</b><span class="sub" style="flex:1">${o.subject || 'bez předmětu'}</span><span class="tag ${t}">${l}</span><b>${fmtMoney(offerTotals(o).total)}</b><span class="chev">›</span></a>`;
+}
+
+// Odkaz na složku zákazníka na Google Disku (KominictviJK): přímý odkaz, nebo hledání podle názvu složky
+function driveUrl(f) {
+  if (/^https?:/.test(f)) return f;
+  return `https://drive.google.com/drive/search?q=${encodeURIComponent(`"${f}"`)}`;
 }

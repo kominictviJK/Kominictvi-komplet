@@ -6,6 +6,8 @@ export const FUEL_LABEL = { tuha: 'tuhá paliva', plyn: 'plyn', kapalna: 'kapaln
 
 // Počet měsíců do další kontroly podle paliva (kondenzační kotel 24 měsíců)
 export function intervalMonths(chimney, s = settings()) {
+  // pevně daná platnost (např. z importu: „platné 1 rok / 2 roky“) má přednost
+  if (Number(chimney.intervalMonths) > 0) return Number(chimney.intervalMonths);
   const condensing = chimney.condensing || chimney.appliances?.some((a) => a.condensing);
   if (condensing) return s.lhuty.kondenzacniMesice;
   if (chimney.fuel === 'plyn') return s.lhuty.plynMesice;

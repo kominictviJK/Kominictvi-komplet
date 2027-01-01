@@ -297,6 +297,7 @@ export async function fillDemo(today = new Date()) {
   out.events.forEach((e) => { if (e.kind === 'vyjezd') e.title = `${e.type === 'obec' ? 'Den v obci' : 'Okružní výjezd'}: ${e.villages.join(', ')}`; });
   // úkoly a události
   [[-40, 'task', 'Objednat nerezové vložky', true], [-12, 'task', 'Zavolat starostovi do Štěpánova kvůli dni v obci', true], [1, 'task', 'Vyzvednout dvířka ve stavebninách', false], [4, 'task', 'Poslat nabídku na vložkování (Kolář)', false], [6, 'event', 'STK auta', false], [13, 'event', 'Seminář CIKO komíny', false]].forEach(([off, kind, title, done]) => out.events.push({ id: uid('e_'), kind, date: isoDate(addDays(T0, off)), time: kind === 'event' ? '09:00' : undefined, title, note: '', done, trial: true, createdAt: T0.toISOString() }));
+  out.events.forEach((e) => { e.demo = true; });
 
   // poptávky
   const inqPool = out.customers.filter((c) => !visited.has(c.id) && c.type === 'osoba').slice(30);
