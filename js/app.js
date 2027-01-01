@@ -2,7 +2,7 @@
 import { openDb, requestPersistence, purgeTrash } from './db.js';
 import { loadSettings, settings } from './settings.js';
 import { seedIfEmpty } from './seed.js';
-import { html, icon, toast, installModalClose } from './ui.js';
+import { html, icon, toast, installModalClose, copyText } from './ui.js';
 import * as dnes from './views/dnes.js';
 import * as nastaveni from './views/nastaveni.js';
 import * as soon from './views/soon.js';
@@ -90,6 +90,12 @@ export function goBack() {
 function wireBack() {
   if (wireBack.done) return;
   wireBack.done = true;
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-copy]');
+    if (!b) return;
+    e.preventDefault(); e.stopPropagation();
+    copyText(b.dataset.copy, b.dataset.copyWhat || 'Text');
+  }, true);
   document.addEventListener('click', (e) => {
     const a = e.target.closest('a');
     if (a && a.closest('#nav')) { nav.menu = true; return; }

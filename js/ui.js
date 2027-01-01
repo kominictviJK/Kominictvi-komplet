@@ -23,6 +23,7 @@ function render(v) {
 
 // Ikony (jednoduché čárové SVG)
 const ICONS = {
+  copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/>',
   mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
   today: '<path d="M4 6h16v14H4z"/><path d="M4 10h16M9 3v4M15 3v4"/><path d="M8 14h3v3H8z"/>',
   inbox: '<path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1 2h6l1-2h5"/>',
@@ -42,6 +43,26 @@ const ICONS = {
   flame: '<path d="M12 3c1 3.5 5 5.5 5 10a5 5 0 0 1-10 0c0-2.5 1.5-3.8 2.5-5 .3 1.6 1 2.6 2 3 0-3 0-5.5.5-8z"/>',
   drop: '<path d="M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z"/>',
 };
+// Zkopírovat text do schránky (telefon, e-mail, adresa…) – tlačítko s data-copy funguje kdekoli v aplikaci
+export async function copyText(text, what = 'Zkopírováno') {
+  text = String(text || '').trim();
+  if (!text) return;
+  let ok = false;
+  try { await navigator.clipboard.writeText(text); ok = true; } catch { /* starší Safari */ }
+  if (!ok) {
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.setAttribute('readonly', ''); ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
+    document.body.appendChild(ta); ta.select(); ta.setSelectionRange(0, text.length);
+    try { ok = document.execCommand('copy'); } catch { ok = false; }
+    ta.remove();
+  }
+  toast(ok ? `${what} – zkopírováno` : 'Kopírování se nepovedlo');
+}
+export function copyBtn(text, what) {
+  if (!text) return '';
+  return raw(`<button type="button" class="btn copy" data-copy="${String(text).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}" data-copy-what="${what || ''}" aria-label="Kopírovat ${what || ''}" title="Kopírovat">${`<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS.copy}</svg>`}</button>`);
+}
+
 export function icon(name) {
   return raw(`<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ''}</svg>`);
 }

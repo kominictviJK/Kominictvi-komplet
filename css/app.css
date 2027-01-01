@@ -536,3 +536,10 @@ label.chip input { accent-color: var(--bronze); }
 .sug-day { display: block; width: 100%; text-align: left; margin: 2px 0 8px; padding: 10px 14px; border: 1px dashed var(--gold); border-radius: 12px; background: #FBF5E8; color: var(--ink); font: inherit; font-size: 15px; cursor: pointer; }
 .sug-day svg { width: 18px; height: 18px; vertical-align: -3px; margin-right: 4px; fill: none; stroke: var(--bronze, #8A5F17); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 @media (max-width: 900px) { .ptiles.three { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
+/* Kopírovat (telefon, e-mail, adresa…) */
+.btn.copy { width: 38px; height: 38px; min-width: 38px; padding: 0; border-radius: 11px; background: transparent; border: 1.5px solid var(--line-2); color: var(--bronze); flex-shrink: 0; }
+.btn.copy svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 2; }
+.btn.copy:active { background: var(--surface); }
+.kv .grow { flex-grow: 1; min-width: 0; overflow-wrap: anywhere; }
+.card-title .grow { flex-grow: 1; }

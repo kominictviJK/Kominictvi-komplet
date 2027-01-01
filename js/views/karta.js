@@ -7,7 +7,7 @@ import { offerTotals, OFFER_STATE } from '../finance.js';
 import { periodState, photoStrip, wirePhotoClicks } from '../zakazky.js';
 import { getCustomer, saveCustomer, archiveCustomer, confirmDeleteCustomer, displayName, neighbours, salutation, TYPES, DELIVERY } from '../customers.js';
 import { dueState, nextCheck, DUE_TAG, FUEL_LABEL } from '../lhuty.js';
-import { html, icon, fmtPhone, fmtDate, fmtMoney, parseIso, toast, modal } from '../ui.js';
+import { html, icon, fmtPhone, fmtDate, fmtMoney, parseIso, toast, modal, copyBtn } from '../ui.js';
 
 export async function render(el, { args, go }) {
   const c = await getCustomer(args[0]);
@@ -42,13 +42,14 @@ export async function render(el, { args, go }) {
 
     <div class="grid c2" style="align-items:start">
       <div class="card">
-        <div class="card-title"><h3>Kontakt</h3><span class="sub">${DELIVERY[c.delivery] ? `zprávy posílat: ${DELIVERY[c.delivery]}` : ''}</span></div>
-        ${(c.phones || []).filter(Boolean).map((p) => html`<div class="kv"><span>Telefon</span><a class="phone" href="tel:${p.replace(/\s/g, '')}">${fmtPhone(p)}</a></div>`)}
-        ${c.email ? html`<div class="kv"><span>E-mail</span><b>${c.email}</b></div>` : ''}
-        ${c.ico ? html`<div class="kv"><span>IČO</span><b>${c.ico}</b></div>` : ''}
+        <div class="card-title"><h3>Kontakt</h3><span class="sub">${DELIVERY[c.delivery] ? `zprávy posílat: ${DELIVERY[c.delivery]}` : ''}</span><span class="grow"></span><button type="button" class="btn small soft" data-copy="${allInfo(c)}" data-copy-what="Všechny údaje">${icon('copy')} Kopírovat vše</button></div>
+        <div class="kv"><span>Jméno</span><b class="grow">${displayName(c)}</b>${copyBtn(displayName(c), 'Jméno')}</div>
+        ${(c.phones || []).filter(Boolean).map((p) => html`<div class="kv"><span>Telefon</span><a class="phone grow" href="tel:${p.replace(/\s/g, '')}">${fmtPhone(p)}</a>${copyBtn(fmtPhone(p), 'Telefon')}</div>`)}
+        ${c.email ? html`<div class="kv"><span>E-mail</span><b class="grow">${c.email}</b>${copyBtn(c.email, 'E-mail')}</div>` : ''}
+        ${c.ico ? html`<div class="kv"><span>IČO</span><b class="grow">${c.ico}</b>${copyBtn(c.ico, 'IČO')}</div>` : ''}
         ${c.source ? html`<div class="kv"><span>Zdroj</span><b>${c.source}</b></div>` : ''}
         <div class="kv"><span>Oslovení v SMS</span><span class="sub">${salutation(c)}</span></div>
-        ${(c.contacts || []).map((p) => html`<div class="kv"><span>${p.role || 'Kontakt'}</span><span style="flex-grow:1"><b>${p.name || ''}</b>${p.phone ? html` · <a class="phone" href="tel:${p.phone.replace(/\s/g, '')}">${fmtPhone(p.phone)}</a>` : ''}${p.note ? html`<br><small class="sub">${p.note}</small>` : ''}</span></div>`)}
+        ${(c.contacts || []).map((p) => html`<div class="kv"><span>${p.role || 'Kontakt'}</span><span style="flex-grow:1"><b>${p.name || ''}</b>${p.phone ? html` · <a class="phone" href="tel:${p.phone.replace(/\s/g, '')}">${fmtPhone(p.phone)}</a> ${copyBtn(fmtPhone(p.phone), 'Telefon')}` : ''}${p.note ? html`<br><small class="sub">${p.note}</small>` : ''}</span></div>`)}
         ${c.driveFolder ? html`<div class="kv"><span>Archiv</span><a class="btn small soft" href="${driveUrl(c.driveFolder)}" target="_blank" rel="noopener">Fotky a zprávy na Google Disku ›</a></div>` : ''}
       </div>
       <div class="card">
@@ -141,6 +142,13 @@ export async function render(el, { args, go }) {
   });
 }
 
+const addrText = (o) => { const a = o.address || {}; return [[a.street, o.part].filter(Boolean).join(' – '), [a.zip, a.city].filter(Boolean).join(' ')].filter(Boolean).join(', '); };
+// Všechno najednou – např. pro vložení do e-mailu nebo zprávy technikovi
+function allInfo(c) {
+  return [displayName(c), ...(c.phones || []).filter(Boolean).map((p) => `tel. ${fmtPhone(p)}`), c.email, c.ico ? `IČO ${c.ico}` : '', ...(c.objects || []).map(addrText)]
+    .filter(Boolean).join('\n');
+}
+
 function objectCard(c, o, everyone, today) {
   const a = o.address || {};
   const query = [a.street, a.zip, a.city].filter(Boolean).join(', ');
@@ -150,7 +158,7 @@ function objectCard(c, o, everyone, today) {
     <div class="card">
       <div class="card-title">
         <span><h3 style="display:inline">${a.street || 'Bez adresy'}</h3>${o.part ? html` <span class="tag">${o.part}</span>` : ''} <span class="sub">${[a.zip, a.city].filter(Boolean).join(' ')}${a.district ? ` · okres ${a.district}` : ''}</span></span>
-        <a class="btn small soft" href="${mapUrl}" target="_blank" rel="noopener">${icon('map')} Na mapě</a>
+        <span style="display:flex;gap:8px">${copyBtn(addrText(o), 'Adresa')}<a class="btn small soft" href="${mapUrl}" target="_blank" rel="noopener">${icon('map')} Na mapě</a></span>
       </div>
       ${o.chimneys.map((k) => {
         const due = dueState(k, today);
