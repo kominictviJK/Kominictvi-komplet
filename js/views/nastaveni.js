@@ -291,7 +291,10 @@ async function renderData(box, s, rerender) {
     try { data = await I.readImportFile(f); } catch (err) { st.textContent = ''; toast(err.message); return; }
     const sum = I.importSummary(data);
     const ex = await I.existingImport(data.set);
-    const demoCount = (await all('customers')).filter((c) => c.demo === true).length;
+    const allC = await all('customers');
+    const otherCount = allC.filter((c) => c.importSet !== data.set).length;
+    const demoCount = allC.filter((c) => c.demo === true).length;
+    const canWipe = !!s.rezim.zkusebni && otherCount > 0;
     st.textContent = '';
     const body = `<p><b>${data.label || 'Import'}</b></p>
       <ul style="margin:6px 0 10px 18px;padding:0;line-height:1.6">
@@ -301,17 +304,17 @@ async function renderData(box, s, rerender) {
         <li>${sum.verify} se štítkem „k ověření“ · ${sum.photos} fotek</li>
       </ul>
       ${ex.customers ? `<p class="sub">Tento import už v aplikaci je (${ex.customers} zákazníků). Stará verze se nahradí novou.</p>` : ''}
-      ${demoCount ? `<label style="display:flex;gap:10px;align-items:flex-start;margin-top:8px"><input type="checkbox" id="imp-demo" checked style="width:22px;height:22px;flex-shrink:0"><span>Skrýt ukázková (vymyšlená) data – ${demoCount} ukázkových zákazníků se smaže, ať se nepletou s tvými. Vrátíš je tlačítkem „Obnovit zkušební data“.</span></label>` : ''}`;
+      ${canWipe ? `<label style="display:flex;gap:10px;align-items:flex-start;margin-top:8px"><input type="checkbox" id="imp-wipe" checked style="width:22px;height:22px;flex-shrink:0"><span><b>Nejdřív vyprázdnit aplikaci</b> – smaže všech ${otherCount} dosavadních zákazníků (${demoCount} ukázkových i ty, které jsi zkoušel zadat) a vše k nim: návštěvy, zprávy a doklady i rozpracované, faktury, nabídky, poptávky, výjezdy a zkušební tržby, k tomu zkušební náklady a události v kalendáři (ty by zmizely i při přepnutí na ostrý provoz). Nastavení, razítko, podpis, certifikát EET a texty zůstanou. Ukázková data se už sama nevrátí.</span></label>` : ''}`;
     // stav zaškrtnutí se čte průběžně – okno se po ťuknutí hned zavře
-    let removeDemo = demoCount > 0;
-    const onCh = (ev) => { if (ev.target?.id === 'imp-demo') removeDemo = ev.target.checked; };
+    let removeAll = canWipe;
+    const onCh = (ev) => { if (ev.target?.id === 'imp-wipe') removeAll = ev.target.checked; };
     document.addEventListener('change', onCh);
     const ok = await modal({ title: 'Nahrát import?', body, actions: [{ label: 'Zrušit', value: false }, { label: ex.customers ? 'Nahradit import' : 'Nahrát', value: true, kind: 'primary' }] });
     document.removeEventListener('change', onCh);
     if (!ok) return;
     st.textContent = 'Nahrávám…';
     try {
-      const r = await I.applyImport(data, { replace: true, removeDemo });
+      const r = await I.applyImport(data, { replace: true, removeAll });
       toast(`Nahráno: ${r.customers} zákazníků, ${r.inquiries} poptávek`);
     } catch (err) { toast(`Import se nepovedl: ${err.message}`); }
     rerender();

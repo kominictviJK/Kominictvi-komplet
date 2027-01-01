@@ -69,10 +69,30 @@ export async function removeDemoCustomers() {
   return ids.size;
 }
 
-export async function applyImport(data, { replace = true, removeDemo = false } = {}) {
+// Vyprázdnit aplikaci od zákazníků (jen ve zkušebním režimu): smaže všechny zákazníky a to, co k nim patří –
+// návštěvy a termíny, zprávy a doklady (i rozpracované), faktury, nabídky, poptávky, zkušební tržby EET, výjezdy.
+// Zkušební náklady a události kalendáře taky. Nastavení, certifikát, razítko a poznámky pro úpravy zůstanou. Zkušební číselné řady začnou od 1.
+export async function removeAllCustomers() {
+  if (!settings().rezim.zkusebni) throw new Error('Jen ve zkušebním režimu');
+  let n = 0;
+  for (const c of await all('customers')) { await del('customers', c.id); n++; }
+  for (const store of ['appointments', 'documents', 'invoices', 'offers', 'inquiries', 'trzby']) {
+    for (const x of await all(store)) if (x.trial !== false) await del(store, x.id);
+  }
+  // zkušební náklady a události kalendáře (ukázkové i zkoušky) – při přepnutí na ostrý provoz by zmizely stejně
+  for (const store of ['events', 'expenses']) for (const x of await all(store)) if (x.trial !== false) await del(store, x.id);
+  for (const c of await all('counters')) if (c.key.startsWith('trial:')) await del('counters', c.key);
+  for (const t of await all('trash')) await del('trash', t.id);
+  await put('settings', { key: 'noDemoSeed', value: true });
+  return n;
+}
+
+export async function applyImport(data, { replace = true, removeDemo = false, removeAll = false } = {}) {
   const trial = !!settings().rezim.zkusebni;
   if (replace) await removeImport(data.set);
-  if (removeDemo) await removeDemoCustomers();
+  if (removeAll && trial) await removeAllCustomers();
+  else if (removeDemo) await removeDemoCustomers();
+  await put('settings', { key: 'noDemoSeed', value: true });
   const now = new Date().toISOString();
   const customers = data.customers.map((c) => ({
     isNew: false, archived: false, delivery: 'whatsapp', tags: [], phones: [''], email: '', ico: '', note: '', source: 'import',

@@ -1,5 +1,5 @@
 // Zkušební data – vymyšlení zákazníci pro vyzkoušení aplikace před ostrým provozem
-import { putMany, all, del, uid } from './db.js';
+import { putMany, all, del, uid, get } from './db.js';
 import { isoDate } from './ui.js';
 
 const addr = (street, city, zip, district, lat, lng) => ({ street, city, zip, district, lat, lng });
@@ -84,6 +84,8 @@ export function buildSeed(today = new Date()) {
 
 export async function seedIfEmpty() {
   const existing = await all('customers');
+  // po vyprázdnění / importu vlastních zákazníků už ukázková data nenahrávat
+  if (!existing.length && (await get('settings', 'noDemoSeed'))?.value) return false;
   if (existing.length) { await markDemo(existing); return false; }
   const { customers, appointments, inquiries, events } = buildSeed();
   await putMany('customers', customers);
