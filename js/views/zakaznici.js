@@ -4,7 +4,7 @@ import { listCustomers, matches, buildTree, displayName, TYPES } from '../custom
 import { customerDue, DUE_TAG, FUEL_LABEL } from '../lhuty.js';
 import { html, icon, fmtPhone } from '../ui.js';
 
-const state = { q: '', filter: 'vse', view: 'seznam' };
+const state = { q: '', filter: 'vse', view: 'seznam', closedD: new Set(), openC: new Set() }; // rozbalené obce zůstanou i po návratu z karty
 
 const FILTERS = [
   { id: 'vse', label: 'Všichni' },
@@ -52,6 +52,10 @@ export async function render(el, { args }) {
       .map((c) => ({ c, due: customerDue(c, today) }))
       .filter(({ c, due }) => (!f.test || f.test(c, due)) && matches(c, state.q, docsBy.get(c.id)));
     results.innerHTML = String(state.view === 'strom' ? tree(items) : list(items));
+    results.querySelectorAll('details').forEach((dt) => dt.addEventListener('toggle', () => {
+      if (dt.dataset.c) { if (dt.open) state.openC.add(dt.dataset.c); else state.openC.delete(dt.dataset.c); }
+      else if (dt.dataset.d) { if (dt.open) state.closedD.delete(dt.dataset.d); else state.closedD.add(dt.dataset.d); }
+    }));
   };
   draw();
 
@@ -102,13 +106,13 @@ function tree(items) {
   const t = buildTree(items.map((i) => i.c));
   const count = (arr) => arr.length;
   return html`<div class="tree">${t.map((d) => html`
-    <details open class="card tree-d">
+    <details ${state.closedD.has(d.name) ? '' : 'open'} class="card tree-d" data-d="${d.name}">
       <summary><b>${d.name}</b> <span class="sub">${d.cities.length} ${d.cities.length === 1 ? 'obec' : d.cities.length < 5 ? 'obce' : 'obcí'}</span></summary>
       ${d.cities.map((city) => {
         const n = city.streets.reduce((s, x) => s + x.items.length, 0);
         const urgent = city.streets.flatMap((s) => s.items).filter((i) => ['overdue', 'soon', 'contact'].includes(dueOf.get(i.customer.id)?.state)).length;
         return html`
-          <details class="tree-c">
+          <details class="tree-c" data-c="${d.name}|${city.name}" ${state.openC.has(`${d.name}|${city.name}`) ? 'open' : ''}>
             <summary><b>${city.name}</b> <span class="sub">${n} ${n === 1 ? 'objekt' : n < 5 ? 'objekty' : 'objektů'}</span>${urgent ? html` <span class="tag warn">${urgent} k oslovení</span>` : ''}</summary>
             ${city.streets.map((s) => html`
               <div class="tree-s">

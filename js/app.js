@@ -75,7 +75,62 @@ function renderNav(activeId) {
   `);
 }
 
+// ---------- Krok zpět a návrat na stejné místo ----------
+// Vlastní zásobník obrazovek: „‹ Zpět“ vrátí o jednu obrazovku (ne na hlavní seznam) a obnoví, kam jsi byl odscrollovaný.
+const NAV_KEY = 'kk-nav-stack';
+const nav = { stack: JSON.parse(sessionStorage.getItem(NAV_KEY) || '[]'), scroll: {}, back: false, menu: false, current: null };
+const curHash = () => location.hash || '#dnes';
+function saveStack() { sessionStorage.setItem(NAV_KEY, JSON.stringify(nav.stack.slice(-40))); }
+export function goBack() {
+  if (nav.stack.length < 2) return false;
+  nav.back = true;
+  location.hash = nav.stack[nav.stack.length - 2];
+  return true;
+}
+function wireBack() {
+  if (wireBack.done) return;
+  wireBack.done = true;
+  document.addEventListener('click', (e) => {
+    const a = e.target.closest('a');
+    if (a && a.closest('#nav')) { nav.menu = true; return; }
+    if (!a || !a.closest('#view .page-head') || !/^\s*‹/.test(a.textContent)) return;
+    if (a.dataset.act === 'cancel' && a.closest('form, [data-dirty]')) return;
+    if (goBack()) e.preventDefault();
+  }, true);
+}
+function beforeRender() {
+  const h = curHash();
+  const el = document.getElementById('view');
+  if (nav.current) nav.scroll[nav.current] = el.scrollTop;
+  let restore = false;
+  if (nav.menu) { nav.stack = [h]; }
+  else if (nav.back) { while (nav.stack.length && nav.stack[nav.stack.length - 1] !== h) nav.stack.pop(); if (!nav.stack.length) nav.stack = [h]; restore = true; }
+  else {
+    const i = nav.stack.lastIndexOf(h);
+    if (i >= 0) { nav.stack = nav.stack.slice(0, i + 1); restore = true; } // návrat na obrazovku, kde už jsi byl (např. po uložení)
+    else if (nav.stack[nav.stack.length - 1] !== h) {
+      // přechodné obrazovky (nová nabídka, začátek návštěvy, formulář zákazníka po uložení) se při kroku zpět přeskočí
+      if (/^#(nabidka-nova|navsteva-zacit|navsteva-zakaznik|zakaznik-novy|zakaznik-upravit)/.test(nav.stack[nav.stack.length - 1] || '')) nav.stack.pop();
+      nav.stack.push(h);
+    }
+  }
+  nav.back = false; nav.menu = false; nav.current = h;
+  saveStack();
+  return restore ? nav.scroll[h] || 0 : 0;
+}
+function afterRender(scrollTo) {
+  const el = document.getElementById('view');
+  el.scrollTop = scrollTo;
+  if (scrollTo) requestAnimationFrame(() => { el.scrollTop = scrollTo; setTimeout(() => { if (el.scrollTop < scrollTo - 5) el.scrollTop = scrollTo; }, 250); });
+  // tlačítko zpět vede na předchozí obrazovku → popisek „‹ Zpět“
+  if (nav.stack.length > 1) {
+    el.querySelectorAll('.page-head a').forEach((a) => { if (/^\s*‹/.test(a.textContent) && a.dataset.act !== 'cancel') a.textContent = '‹ Zpět'; });
+  }
+}
+
 async function renderView() {
+  wireBack();
+  const scrollTo = beforeRender();
   const { id, args } = parseRoute();
   const entry = ALL.find((m) => m.id === id) || MENU[0];
   // nový zákazník se zakládá z Poptávek → Přidat, proto svítí Poptávky
@@ -87,7 +142,7 @@ async function renderView() {
     console.error(err);
     el.innerHTML = String(html`<div class="soon"><h2>Něco se pokazilo</h2><p>${err.message}</p></div>`);
   }
-  el.scrollTop = 0;
+  afterRender(scrollTo);
 }
 
 async function start() {
