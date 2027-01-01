@@ -152,6 +152,12 @@ async function planOne(q, ctx) {
   await offerConfirmation(a, c);
   ctx.rerender();
 }
+async function dropCustomer(q, ctx) {
+  const c = await get('customers', q.customerId);
+  if (!c) return;
+  const { confirmDeleteCustomer } = await import('../customers.js');
+  if (await confirmDeleteCustomer(c, modal)) { toast('Zákazník smazán (do 30 dní ho vrátíš z koše)'); ctx.rerender(); }
+}
 async function editJob(q, ctx) { await newInquiry(ctx.rerender, null, { existing: await get('inquiries', q.id) }); }
 async function dropJob(q, ctx, what = 'poptávku') {
   const ok = await modal({ title: `Smazat ${what}?`, actions: [{ label: 'Zrušit', value: false }, { label: 'Smazat', value: true, kind: 'danger' }] });
@@ -233,6 +239,7 @@ function tabSchedule(box, list, ctx) {
       { label: 'Upravit poptávku', run: () => editJob(q, ctx) },
       { label: 'Karta zákazníka', run: () => ctx.go(`karta/${q.customerId}`) },
       { label: 'Smazat poptávku', kind: 'danger', run: () => dropJob(q, ctx) },
+      { label: 'Smazat celého zákazníka', kind: 'danger', run: () => dropCustomer(q, ctx) },
     ]);
   }));
 }
@@ -317,7 +324,7 @@ function tabWork(box, work, ctx, offerCount) {
     if (step === 'nabidka' && of.status === 'sent') items.push({ label: 'Odmítl', kind: 'danger', run: () => setSt(of.id, 'rejected') }, { label: 'Připomenout se (SMS)', run: () => remindOffer(of, customers.get(q.customerId)) });
     if (step === 'nabidka' && of.status === 'draft') items.push({ label: 'Naplánovat bez nabídky', run: () => planOne(q, ctx) });
     if (of) items.push({ label: `Otevřít nabídku ${of.no || '(koncept)'}`, run: () => ctx.go(`nabidka/${of.id}`) });
-    items.push({ label: 'Upravit poptávku', run: () => editJob(q, ctx) }, { label: 'Karta zákazníka', run: () => ctx.go(`karta/${q.customerId}`) }, { label: 'Smazat', kind: 'danger', run: () => dropJob(q, ctx, 'zakázku') });
+    items.push({ label: 'Upravit poptávku', run: () => editJob(q, ctx) }, { label: 'Karta zákazníka', run: () => ctx.go(`karta/${q.customerId}`) }, { label: 'Smazat zakázku', kind: 'danger', run: () => dropJob(q, ctx, 'zakázku') }, { label: 'Smazat celého zákazníka', kind: 'danger', run: () => dropCustomer(q, ctx) });
     moreMenu(`${displayName(customers.get(q.customerId))} · ${KIND_LABEL[q.kind] || ''}`, items);
   }));
   wirePhotoClicks(box, (img) => allQ.get(img.closest('.row')?.querySelector('[data-wmore]')?.dataset.wmore)?.photos);

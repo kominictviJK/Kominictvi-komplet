@@ -5,7 +5,7 @@ import { rememberCustomer } from '../search.js';
 import { KIND_LABEL } from '../planning.js';
 import { offerTotals, OFFER_STATE } from '../finance.js';
 import { periodState, photoStrip, wirePhotoClicks } from '../zakazky.js';
-import { getCustomer, saveCustomer, archiveCustomer, deleteCustomer, displayName, neighbours, salutation, TYPES, DELIVERY } from '../customers.js';
+import { getCustomer, saveCustomer, archiveCustomer, confirmDeleteCustomer, displayName, neighbours, salutation, TYPES, DELIVERY } from '../customers.js';
 import { dueState, nextCheck, DUE_TAG, FUEL_LABEL } from '../lhuty.js';
 import { html, icon, fmtPhone, fmtDate, fmtMoney, parseIso, toast, modal } from '../ui.js';
 
@@ -35,6 +35,7 @@ export async function render(el, { args, go }) {
       ${(c.tags || []).map((t) => html`<span class="tag">${t}</span>`)}
       <span class="grow"></span>
       <a class="btn" href="#zakaznik-upravit-${c.id}">Upravit</a>
+      <button class="btn more" data-act="more" aria-label="Další">⋯</button>
       <button class="btn primary" data-act="visit">${icon('plus')} Nová návštěva</button>
     </div>
     ${draftsPanel(drafts, dNames, { title: 'Rozpracovaná zpráva', note: 'nedokončená – pokračuj v ní místo zakládání nové' })}
@@ -129,11 +130,14 @@ export async function render(el, { args, go }) {
     render(el, { args, go });
   });
   el.querySelector('[data-act="delete"]').addEventListener('click', async () => {
-    const ok = await modal({ title: `Smazat ${displayName(c)}?`, body: '<p>Zákazník půjde do koše. Do 30 dní ho obnovíš v Nastavení → Data a bezpečnost. Pokud ho jen nechceš vídat v seznamu, použij raději Archivovat.</p>', actions: [{ label: 'Zrušit', value: false }, { label: 'Smazat', value: true, kind: 'danger' }] });
-    if (!ok) return;
-    await deleteCustomer(c.id);
-    toast('Přesunuto do koše');
+    if (!(await confirmDeleteCustomer(c, modal))) return;
+    toast('Zákazník smazán (do 30 dní ho vrátíš z koše)');
     go('zakaznici');
+  });
+  el.querySelector('[data-act="more"]').addEventListener('click', async () => {
+    const v = await modal({ title: displayName(c), actions: [{ label: 'Upravit údaje', value: 'edit' }, { label: c.archived ? 'Vrátit z archivu' : 'Archivovat', value: 'archive' }, { label: 'Smazat zákazníka', value: 'delete', kind: 'danger' }] });
+    if (v === 'edit') go(`zakaznik/upravit/${c.id}`);
+    else if (v) el.querySelector(`[data-act="${v}"]`).click();
   });
 }
 

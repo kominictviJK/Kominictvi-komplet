@@ -131,6 +131,7 @@ export async function restoreFromTrash(id) {
     if (m) await update('counters', `${t.item.trial ? 'trial:' : ''}visit:${m[3]}-${m[2].padStart(2, '0')}`, (cur) => ({ ...(cur || {}), key: `${t.item.trial ? 'trial:' : ''}visit:${m[3]}-${m[2].padStart(2, '0')}`, last: Math.max(cur?.last || 0, Number(m[1])) }));
   }
   await put(t.store, t.item);
+  for (const [store, list] of Object.entries(t.related || {})) for (const x of list) await put(store, x);
   await del('trash', id);
 }
 

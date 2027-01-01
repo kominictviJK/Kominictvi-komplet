@@ -1,5 +1,5 @@
 // Práce se zákazníky: hledání, strom obcí, duplicity, sousedé, oslovení
-import { all, get, put, moveToTrash, uid } from './db.js';
+import { all, get, put, del, uid } from './db.js';
 import { settings } from './settings.js';
 import { FUEL_LABEL } from './lhuty.js';
 
@@ -63,9 +63,38 @@ export async function archiveCustomer(id, archived = true) {
   await put('customers', c);
 }
 
+// Smazání zákazníka do koše i s tím, co bez něj nedává smysl: otevřené poptávky a zakázky, domluvené termíny,
+// rozpracované zprávy. Hotové zprávy a doklady zůstanou v Historii. Obnova z koše vrátí všechno najednou.
+export async function relatedOf(id) {
+  const [inq, ap, docs] = await Promise.all([all('inquiries'), all('appointments'), all('documents')]);
+  return {
+    inquiries: inq.filter((q) => q.customerId === id && ['open', 'waiting'].includes(q.stage)),
+    appointments: ap.filter((a) => a.customerId === id && a.status === 'planned'),
+    documents: docs.filter((d) => d.customerId === id && d.status === 'draft'),
+  };
+}
+
 export async function deleteCustomer(id) {
   const c = await get('customers', id);
-  await moveToTrash('customers', id, `Zákazník: ${displayName(c)}`);
+  if (!c) return;
+  const rel = await relatedOf(id);
+  await put('trash', { id: `customers:${id}`, store: 'customers', item: c, related: rel, label: `Zákazník: ${displayName(c)}`, deletedAt: new Date().toISOString() });
+  for (const [store, list] of Object.entries(rel)) for (const x of list) await del(store, x.id);
+  await del('customers', id);
+}
+
+// Potvrzení smazání (karta, Poptávky) – vrací true, když se smazalo
+export async function confirmDeleteCustomer(c, modal) {
+  const rel = await relatedOf(c.id);
+  const parts = [rel.inquiries.length && `${rel.inquiries.length} ${rel.inquiries.length === 1 ? 'poptávka/zakázka' : 'poptávky/zakázky'}`, rel.appointments.length && `${rel.appointments.length} domluvený termín`, rel.documents.length && `${rel.documents.length} rozpracovaná zpráva`].filter(Boolean);
+  const ok = await modal({
+    title: `Smazat ${displayName(c)}?`,
+    body: `<p>Zákazník půjde do koše${parts.length ? ` i s tím, co k němu patří (${parts.join(', ')})` : ''}. Hotové zprávy a doklady zůstanou v Historii.</p><p class="sub">Omylem? Do 30 dní ho obnovíš v Nastavení → Data a bezpečnost → Koš (vrátí se i poptávky a termíny). Když ho jen nechceš vídat v seznamu, použij raději Archivovat.</p>`,
+    actions: [{ label: 'Zrušit', value: false }, { label: 'Smazat zákazníka', value: true, kind: 'danger' }],
+  });
+  if (!ok) return false;
+  await deleteCustomer(c.id);
+  return true;
 }
 
 // Strom okres → obec → ulice (každý objekt zvlášť)
