@@ -256,7 +256,7 @@ async function renderData(box, s, rerender) {
     <div class="card">
       <div class="card-title"><h3>Import zákazníků a poptávek</h3>${imports.length ? html`<span class="tag ok">${imports.length} ${imports.length === 1 ? 'import' : 'importy'}</span>` : ''}</div>
       <p class="sub" style="margin-top:0">Nahraje soubor s tvými zákazníky, zakázkami a lhůtami (připravený z Poptávek a tržeb na Macu). Přidá se k tomu, co v aplikaci je – nic jiného se nesmaže. ${s.rezim.zkusebni ? 'Teď ve zkušebním režimu: při přepnutí na ostrý provoz s volbou „ponechat vlastní zákazníky“ import zůstane.' : ''}</p>
-      ${imports.map((im) => html`<div class="kv"><span>${fmtDate(new Date(im.at))}</span><span style="flex-grow:1"><b>${im.label}</b><br><small class="sub">${im.customers} zákazníků · ${im.inquiries} poptávek${im.trial ? ' · zkušební' : ''}</small></span><button class="btn small danger" data-imp-del="${im.set}">Smazat import</button></div>`)}
+      ${imports.map((im) => html`<div class="kv"><span>${fmtDate(new Date(im.at))}</span><span style="flex-grow:1"><b>${im.label}</b><br><small class="sub">${im.kind === 'doplneni' ? `doplnění: ${im.files} souborů k ${im.customers} zákazníkům` : `${im.customers} zákazníků · ${im.inquiries} poptávek`}${im.trial ? ' · zkušební' : ''}</small></span><button class="btn small danger" data-imp-del="${im.set}" data-imp-kind="${im.kind || ''}">Smazat import</button></div>`)}
       <label class="btn primary" style="margin-top:8px">Nahrát soubor importu…<input type="file" id="imp-file" accept=".json,.kominictvi-import,application/json" hidden></label>
       <p class="sub" id="imp-status" style="margin-bottom:0"></p>
     </div>
@@ -302,6 +302,20 @@ async function renderData(box, s, rerender) {
     st.textContent = 'Čtu soubor…';
     let data;
     try { data = await I.readImportFile(f); } catch (err) { st.textContent = ''; toast(err.message); return; }
+    if (I.isAttach(data)) {
+      const a = await I.attachSummary(data);
+      st.textContent = '';
+      const ok = await modal({ title: 'Doplnit ke kartám?', body: `<p><b>${data.label || 'Doplnění'}</b></p>
+        <ul style="margin:6px 0 10px 18px;padding:0;line-height:1.6"><li>${a.customers} zákazníků v aplikaci dostane kopie zpráv</li><li>${a.photos} fotek zpráv${a.pdfs ? ` a ${a.pdfs} PDF` : ''}</li>
+        ${a.missing ? `<li class="sub">${a.missing} zákazníků v aplikaci není (smazaní) – u nich se nic nepřidá</li>` : ''}</ul>
+        <p class="sub">Nic se nesmaže ani nepřepíše, jen se přidají soubory do karet (Fotky a dokumenty → Kopie zpráv). Nahrání znovu starou verzi nahradí.</p>`,
+        actions: [{ label: 'Zrušit', value: false }, { label: 'Doplnit', value: true, kind: 'primary' }] });
+      if (!ok) return;
+      st.textContent = 'Doplňuji…';
+      try { const r = await I.applyAttach(data); toast(`Doplněno: ${r.files} souborů k ${r.customers} zákazníkům`); } catch (err) { toast(`Doplnění se nepovedlo: ${err.message}`); }
+      rerender();
+      return;
+    }
     const sum = I.importSummary(data);
     const ex = await I.existingImport(data.set);
     const allC = await all('customers');
@@ -333,10 +347,12 @@ async function renderData(box, s, rerender) {
     rerender();
   });
   box.querySelectorAll('[data-imp-del]').forEach((b) => b.addEventListener('click', async () => {
-    const ok = await modal({ title: 'Smazat import?', body: '<p>Smažou se zákazníci a poptávky z tohoto importu (i úpravy, které jsi u nich udělal). Ostatní data zůstanou. Potom můžeš nahrát opravenou verzi.</p>', actions: [{ label: 'Zrušit', value: false }, { label: 'Smazat import', value: true, kind: 'danger' }] });
+    const ok = b.dataset.impKind === 'doplneni'
+      ? await modal({ title: 'Smazat doplnění?', body: '<p>Z karet zákazníků se odeberou soubory z tohoto doplnění (kopie zpráv). Zákazníci i všechno ostatní zůstane.</p>', actions: [{ label: 'Zrušit', value: false }, { label: 'Smazat', value: true, kind: 'danger' }] })
+      : await modal({ title: 'Smazat import?', body: '<p>Smažou se zákazníci a poptávky z tohoto importu (i úpravy, které jsi u nich udělal). Ostatní data zůstanou. Potom můžeš nahrát opravenou verzi.</p>', actions: [{ label: 'Zrušit', value: false }, { label: 'Smazat import', value: true, kind: 'danger' }] });
     if (!ok) return;
     const n = await (await import('../importer.js')).removeImport(b.dataset.impDel);
-    toast(`Smazáno ${n} zákazníků z importu`);
+    toast(b.dataset.impKind === 'doplneni' ? 'Doplnění odebráno z karet' : `Smazáno ${n} zákazníků z importu`);
     rerender();
   }));
   box.querySelector('[data-act="demo"]')?.addEventListener('click', async () => {
@@ -531,6 +547,15 @@ async function renderConnections(box, s) {
   const lastSync = (await get('settings', 'sync:last'))?.value;
   let code = '';
   helperCode().then((c) => { code = c; }).catch(() => {});
+  // starší pomocník neumí import fotek a zpráv z Gmailu ke kartě zákazníka → návod na aktualizaci
+  if (hasHelper()) callHelper('version', {}, { timeout: 20000 }).then(() => {}).catch((e) => {
+    if (!/Neznámá akce/.test(e.message)) return;
+    const gv = box.querySelector('#g-ver');
+    if (gv) gv.innerHTML = String(html`<div class="note-box" style="margin:10px 0">
+      <b>Aktualizuj pomocníka</b> – nová verze umí stahovat fotky a zprávy z Gmailu do karty zákazníka (všechny přílohy).
+      <ol class="steps-list" style="margin:6px 0 0"><li>Ťukni na <b>Zkopírovat kód pomocníka</b> (nahoře).</li><li>Na <b>script.google.com</b> otevři projekt „Kominictví pomocník“, smaž starý kód, vlož nový a ulož.</li>
+      <li><b>Implementovat → Spravovat implementace</b> → tužka → Verze: <b>Nová verze</b> → <b>Implementovat</b>. Adresa zůstane stejná, v aplikaci nic neměníš.</li></ol></div>`);
+  });
   box.innerHTML = String(html`
     <div class="page-head"><h2>Propojení</h2></div>
     <div class="card">
@@ -556,6 +581,7 @@ async function renderConnections(box, s) {
         <button class="btn primary" data-act="g-save">Uložit a vyzkoušet</button>
         ${hasHelper() ? html`<button class="btn soft" data-act="g-sync">Synchronizovat teď</button>` : ''}
       </div>
+      <div id="g-ver"></div>
       <p class="sub" id="g-status" style="margin-bottom:0">${lastSync ? `Naposledy synchronizováno ${fmtDate(new Date(lastSync))} v ${new Date(lastSync).toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' })}. Synchronizace běží sama po otevření aplikace (nejvýš co 30 minut).` : ''}</p>
     </div>
 

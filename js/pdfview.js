@@ -69,3 +69,34 @@ export function openPdfViewer(blob, title = 'Náhled') {
   renderPdf(blob, body, { full: true });
   return close;
 }
+
+// Náhled 1. strany PDF jako obrázek (pro přehled kopií zpráv v kartě zákazníka)
+export async function pdfThumb(blob, width = 420) {
+  const { getDocument } = await pdfjs();
+  const doc = await getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise;
+  const page = await doc.getPage(1);
+  const base = page.getViewport({ scale: 1 });
+  const vp = page.getViewport({ scale: width / base.width });
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.floor(vp.width); canvas.height = Math.floor(vp.height);
+  const cx = canvas.getContext('2d');
+  cx.fillStyle = '#fff'; cx.fillRect(0, 0, canvas.width, canvas.height);
+  await page.render({ canvasContext: cx, viewport: vp }).promise;
+  return canvas.toDataURL('image/jpeg', 0.72);
+}
+
+// Fotka (např. kopie zprávy) přes celou obrazovku; ťuknutí přiblíží / oddálí
+export function openImageViewer(src, title = 'Náhled') {
+  const ov = document.createElement('div');
+  ov.className = 'pdf-overlay';
+  ov.innerHTML = `<div class="pdf-bar"><b></b><span class="sub">ťuknutím přiblížíš</span><button type="button" class="pdf-close" aria-label="Zavřít náhled">✕</button></div><div class="pdf-body img-view"><img alt=""></div>`;
+  ov.querySelector('b').textContent = title;
+  const img = ov.querySelector('img');
+  img.src = src;
+  img.addEventListener('click', () => img.classList.toggle('zoom'));
+  document.body.appendChild(ov);
+  const close = () => { ov.classList.add('closing'); setTimeout(() => ov.remove(), 180); document.removeEventListener('keydown', onKey); };
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  document.addEventListener('keydown', onKey);
+  ov.querySelector('.pdf-close').addEventListener('click', close);
+}

@@ -17,6 +17,34 @@ export async function readImportFile(file) {
   return data;
 }
 
+// Doplnění k existujícím zákazníkům (kopie zpráv, fotky) – zákazníky nezakládá, jen k nim přidá soubory
+export const isAttach = (data) => data.kind === 'doplneni' && Array.isArray(data.attach);
+export async function attachSummary(data) {
+  const have = new Set((await all('customers')).map((c) => c.id));
+  const hit = data.attach.filter((a) => have.has(a.customerId));
+  const files = hit.flatMap((a) => a.files);
+  return { customers: hit.length, missing: data.attach.length - hit.length, photos: files.filter((f) => f.type === 'photo').length, pdfs: files.filter((f) => f.type === 'pdf').length };
+}
+const b64ToBlob = (b64, type) => { const bin = atob(b64); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new Blob([u], { type }); };
+export async function applyAttach(data) {
+  let customers = 0, files = 0;
+  for (const a of data.attach) {
+    const c = await get('customers', a.customerId);
+    if (!c) continue; // zákazník v aplikaci není (smazaný nebo nenaimportovaný) – přeskočí se
+    const add = a.files.map((f) => {
+      const { pdf64, ...rest } = f;
+      return { ...rest, importSet: data.set, ...(pdf64 ? { blob: b64ToBlob(pdf64, 'application/pdf') } : {}) };
+    });
+    c.files = [...(c.files || []).filter((f) => f.importSet !== data.set), ...add];
+    await put('customers', { ...c, updatedAt: new Date().toISOString() });
+    customers++; files += add.length;
+  }
+  const list = (await listImports()).filter((x) => x.set !== data.set);
+  list.push({ set: data.set, label: data.label || data.set, at: new Date().toISOString(), customers, inquiries: 0, files, kind: 'doplneni', trial: !!settings().rezim.zkusebni });
+  await put('settings', { key: 'imports', value: list });
+  return { customers, files };
+}
+
 export function importSummary(data) {
   const inq = data.inquiries || [];
   const tags = (t) => data.customers.filter((c) => (c.tags || []).includes(t)).length;
@@ -43,6 +71,10 @@ export async function listImports() { return (await get('settings', 'imports'))?
 // Smaže všechno z jednoho importu (zákazníky, jejich poptávky a termíny, které vznikly z importu)
 export async function removeImport(set) {
   const ids = new Set();
+  // doplněné soubory (kopie zpráv) se jen odeberou z karet, zákazníci zůstanou
+  for (const c of await all('customers')) {
+    if (c.importSet !== set && (c.files || []).some((f) => f.importSet === set)) await put('customers', { ...c, files: c.files.filter((f) => f.importSet !== set) });
+  }
   for (const c of await all('customers')) if (c.importSet === set) { ids.add(c.id); await del('customers', c.id); }
   for (const q of await all('inquiries')) if (q.importSet === set || ids.has(q.customerId)) await del('inquiries', q.id);
   for (const a of await all('appointments')) if (a.importSet === set) await del('appointments', a.id);

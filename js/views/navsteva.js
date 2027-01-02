@@ -380,7 +380,7 @@ function stepForm(box, ctx) {
 function photoCard(d, hint = 'Nefotí se do zprávy, jen do karty zákazníka.', checklist = false) {
   const list = checklist ? photoChecklist(d.photos) : [];
   return html`<div class="card" style="margin-top:12px">
-      <div class="card-title"><h3>Fotodokumentace</h3>${checklist ? html`<span class="sub">${list.filter((x) => x.ok).length} z ${list.length} povinných pro technika</span>` : ''}<span class="grow"></span><label class="btn small soft">+ Vyfotit<input type="file" accept="image/*" capture="environment" id="v-photo" hidden></label><label class="btn small soft">Z Fotek<input type="file" accept="image/*" multiple id="v-photo-lib" hidden></label></div>
+      <div class="card-title"><h3>Fotodokumentace</h3>${checklist ? html`<span class="sub">${list.filter((x) => x.ok).length} z ${list.length} povinných pro technika</span>` : ''}<span class="grow"></span><label class="btn small soft">+ Vyfotit<input type="file" accept="image/*" capture="environment" id="v-photo" hidden></label><label class="btn small soft">Z Fotek<input type="file" accept="image/*" multiple id="v-photo-lib" hidden></label><button type="button" class="btn small soft" data-act="photos-card">Z karty</button></div>
       ${checklist ? html`<div class="photo-check">${list.map((x) => html`<span class="tag ${x.ok ? 'ok' : 'warn'}">${x.ok ? '✓ ' : ''}${x.label}</span>`)}</div>
         <p class="sub" style="margin:0 0 8px">Technik převezme revizi jen s kompletní fotodokumentací. Štítek fotky se vybere sám${hasAi() ? '' : ' (bez AI ho vybereš)'}, případně ho oprav. Fotky se přidají do protokolu pro technika.</p>` : ''}
       ${(d.photos || []).length ? html`<div class="photo-grid">${d.photos.map((ph, i) => html`<figure data-pid="${ph.id}"><img src="${ph.data}" alt="${ph.tag || 'fotka'}"><figcaption>
@@ -421,6 +421,31 @@ function wirePhotos(box, d, redraw) {
     }
   };
   box.querySelector('#v-photo').addEventListener('change', (ev) => { if (ev.target.files?.length) add([...ev.target.files]); });
+  // fotky uložené v kartě zákazníka (z Gmailu, od zákazníka) → do této návštěvy
+  box.querySelector('[data-act="photos-card"]')?.addEventListener('click', async () => {
+    const c = await get('customers', d.customerId);
+    const have = new Set((d.photos || []).map((p) => p.fromFile).filter(Boolean));
+    const list = (c.files || []).filter((f) => f.type === 'photo' && !have.has(f.id));
+    if (!list.length) { toast('V kartě zákazníka nejsou žádné další fotky (přidáš je v kartě → Fotky a dokumenty → Z Gmailu)'); return; }
+    const pick = await modal({
+      title: 'Fotky z karty zákazníka',
+      body: `<div class="gm-atts">${list.map((f) => `<label class="gm-att"><input type="checkbox" data-pf="${f.id}" ${f.tag === 'zpráva' ? '' : 'checked'}><img src="${f.data}" alt=""><span class="sub">${String(f.name || '').replace(/</g, '&lt;')}</span></label>`).join('')}</div>`,
+      actions: [{ label: 'Zrušit', value: null }, { label: 'Přidat vybrané', kind: 'primary', value: (root) => [...root.querySelectorAll('[data-pf]:checked')].map((x) => x.dataset.pf) }],
+    });
+    if (!pick?.length) return;
+    d.photos = d.photos || [];
+    const added = [];
+    for (const f of list.filter((x) => pick.includes(x.id))) { const ph = { id: uid('p_'), data: f.data, tag: '', note: f.name || '', at: new Date().toISOString(), pending: hasAi(), fromFile: f.id }; d.photos.push(ph); added.push(ph); }
+    await saveDraft(d); redraw();
+    if (!hasAi()) return;
+    for (const ph of added) {
+      try { const r = await tagPhoto(ph.data); ph.tag = PHOTO_TAGS.includes(r.tag) ? r.tag : 'jiné'; ph.note = r.note || ph.note; } catch { /* vybere ručně */ }
+      ph.pending = false; await saveDraft(d);
+      const fig = box.querySelector(`[data-pid="${ph.id}"]`);
+      if (fig) { const sel = fig.querySelector('select'); sel.options[0].textContent = '— štítek —'; sel.value = ph.tag; }
+      refreshChecklist(box, d);
+    }
+  });
   box.querySelector('#v-photo-lib')?.addEventListener('change', (ev) => { if (ev.target.files?.length) add([...ev.target.files]); });
   box.querySelectorAll('[data-ptag]').forEach((sel) => sel.addEventListener('change', async () => { d.photos[Number(sel.dataset.ptag)].tag = sel.value; await saveDraft(d); refreshChecklist(box, d); }));
   box.querySelectorAll('[data-pdel]').forEach((b) => b.addEventListener('click', async () => { d.photos.splice(Number(b.dataset.pdel), 1); await saveDraft(d); redraw(); }));

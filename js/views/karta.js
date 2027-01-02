@@ -7,6 +7,7 @@ import { offerTotals, OFFER_STATE } from '../finance.js';
 import { periodState, photoStrip, wirePhotoClicks } from '../zakazky.js';
 import { getCustomer, saveCustomer, archiveCustomer, confirmDeleteCustomer, displayName, neighbours, salutation, TYPES, DELIVERY } from '../customers.js';
 import { dueState, nextCheck, DUE_TAG, FUEL_LABEL } from '../lhuty.js';
+import { hasAi } from '../ai.js';
 import { html, icon, fmtPhone, fmtDate, fmtMoney, parseIso, toast, modal, copyBtn } from '../ui.js';
 
 export async function render(el, { args, go }) {
@@ -94,6 +95,9 @@ export async function render(el, { args, go }) {
       </div>` : '';
     })()}
 
+    ${reportsCard(c, docs)}
+    ${filesCard(c)}
+
     <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:16px">
       <button class="btn soft" data-act="archive">${c.archived ? 'Vrátit z archivu' : 'Archivovat'}</button>
       <button class="btn danger" data-act="delete">Smazat</button>
@@ -139,6 +143,7 @@ export async function render(el, { args, go }) {
     go('zakaznici');
   });
   // výchozí revize: technik poslal revizní zprávu → číslo se uloží ke komínu a převezme se do dalších zpráv
+  wireFiles(el, c, go, docs);
   el.querySelectorAll('[data-rev-done]').forEach((b) => b.addEventListener('click', async () => {
     const [oid, kid] = b.dataset.revDone.split('|');
     const no = await modal({ title: 'Revize hotová', body: '<label class="field"><span>Číslo revizní zprávy (od technika)</span><input class="input" id="rv-no" autocomplete="off" placeholder="např. 12/2027"></label><p class="sub">Číslo se objeví v dalších zprávách o kontrole.</p>', actions: [{ label: 'Zrušit', value: null }, { label: 'Uložit', kind: 'primary', value: (root) => root.querySelector('#rv-no').value.trim() || '—' }], onOpen: (root) => setTimeout(() => root.querySelector('#rv-no').focus(), 50) });
@@ -168,6 +173,138 @@ export async function render(el, { args, go }) {
     const v = await modal({ title: displayName(c), actions: [{ label: 'Upravit údaje', value: 'edit' }, { label: c.archived ? 'Vrátit z archivu' : 'Archivovat', value: 'archive' }, { label: 'Smazat zákazníka', value: 'delete', kind: 'danger' }] });
     if (v === 'edit') go(`zakaznik/upravit/${c.id}`);
     else if (v) el.querySelector(`[data-act="${v}"]`).click();
+  });
+}
+
+// ---------- Kopie zpráv (náhledy) a fotky / dokumenty od zákazníka (Gmail, Fotky, soubory) ----------
+const isReportFile = (f) => f.type === 'pdf' || f.tag === 'zpráva';
+const day = (x) => String(x || '').slice(0, 10);
+function reportItems(c, docs) {
+  const KIND = { zprava: 'Zpráva', protokol: 'Protokol', doklad: 'Doklad' };
+  const app = docs.filter((d) => d.status === 'final' && !d.storno && KIND[d.kind]).map((d) => ({ key: `d:${d.id}`, kind: 'doc', id: d.id, date: day(d.date), title: `${KIND[d.kind]} ${d.no}`, sub: 'z aplikace', thumb: d.thumb || '' }));
+  const files = (c.files || []).filter(isReportFile).map((f) => ({ key: `f:${f.id}`, kind: f.type, id: f.id, date: day(f.date), title: f.name || 'zpráva', sub: { gmail: 'z Gmailu', poptavky: 'kopie z Poptávek' }[f.source] || 'ze souboru', thumb: f.type === 'photo' ? f.data : f.thumb || '', file: true }));
+  return [...app, ...files].sort((a, b) => b.date.localeCompare(a.date));
+}
+function reportsCard(c, docs) {
+  const items = reportItems(c, docs);
+  if (!items.length) return '';
+  return html`<div class="card" style="margin-top:12px">
+    <div class="card-title"><h3>Kopie zpráv</h3><span class="sub">${items.length} · ťukni pro zvětšení</span></div>
+    <div class="rep-grid">${items.map((it) => html`<figure class="rep" data-rep="${it.key}">
+      <div class="rep-img">${it.thumb ? html`<img src="${it.thumb}" alt="${it.title}">` : html`<span class="sub">${it.kind === 'photo' ? '' : 'připravuji náhled…'}</span>`}</div>
+      <figcaption><b>${it.title}</b><span class="sub">${it.date ? fmtDate(parseIso(it.date)) : ''} · ${it.sub}</span>${it.file ? html`<button type="button" class="btn small" data-file-del="${it.id}" aria-label="Odebrat z karty">✕</button>` : ''}</figcaption>
+    </figure>`)}</div>
+  </div>`;
+}
+
+function filesCard(c) {
+  const files = [...(c.files || [])].filter((f) => !isReportFile(f)).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  const photos = files.filter((f) => f.type === 'photo');
+  const other = files.filter((f) => f.type !== 'photo');
+  const src = (f) => [f.source === 'gmail' ? 'z Gmailu' : 'ze souboru', f.date ? fmtDate(new Date(f.date)) : '', f.subject || ''].filter(Boolean).join(' · ');
+  return html`<div class="card" style="margin-top:12px">
+    <div class="card-title"><h3>Fotky a dokumenty</h3><span class="sub">${files.length ? `${files.length} ${files.length === 1 ? 'položka' : files.length < 5 ? 'položky' : 'položek'}` : 'od zákazníka, z e-mailu'}</span><span class="grow"></span>
+      <button type="button" class="btn small soft" data-act="files-gmail">+ Z Gmailu</button>
+      <label class="btn small soft">+ Z Fotek / souboru<input type="file" accept="image/*,application/pdf" multiple id="files-add" hidden></label></div>
+    ${!files.length ? html`<p class="sub" style="margin:0">Fotky a zprávy, které ti zákazník pošle e-mailem (štítek kotle, stará zpráva, revizní zpráva…), si sem ulož. Zprávy a PDF se zařadí do Kopií zpráv, ze zprávy aplikace načte údaje o komínu, z fotek jde založit zakázku a použít je při návštěvě.</p>` : ''}
+    ${photos.length ? html`<div class="photo-grid">${photos.map((f) => html`<figure><img src="${f.data}" alt="${f.name || 'fotka'}" data-phview style="cursor:zoom-in"><figcaption><span class="sub" style="width:100%">${src(f)}${f.note ? ` · ${f.note}` : ''}</span>
+      <span style="display:flex;gap:6px;width:100%;flex-wrap:wrap"><button type="button" class="btn small soft" data-file-rep="${f.id}">Je to zpráva</button>${hasAi() ? html`<button type="button" class="btn small soft" data-file-read="${f.id}">Načíst údaje</button>` : ''}<button type="button" class="btn small" data-file-del="${f.id}" aria-label="Smazat">✕</button></span></figcaption></figure>`)}</div>` : ''}
+    ${other.map((f) => html`<div class="kv" style="align-items:flex-start"><span><b>E-mail</b></span><details class="grow"><summary><b>${f.subject || f.name || 'e-mail'}</b> <small class="sub">${f.date ? fmtDate(new Date(f.date)) : ''}${f.from ? ` · ${f.from}` : ''}</small></summary><div class="gm-text" style="margin-top:6px">${f.text}</div></details>
+        <button type="button" class="btn small soft" data-file-job="${f.id}">Založit zakázku</button><button type="button" class="btn small" data-file-del="${f.id}" aria-label="Smazat">✕</button></div>`)}
+    ${photos.length ? html`<div style="margin-top:8px"><button type="button" class="btn small soft" data-act="files-job">Založit zakázku s těmito fotkami</button></div>` : ''}
+  </div>`;
+}
+
+// náhledy PDF se vytvoří jednou a uloží (zprávy z aplikace i PDF z Gmailu)
+async function fillThumbs(el, c, docs) {
+  const { pdfThumb } = await import('../pdfview.js');
+  const { put } = await import('../db.js');
+  for (const fig of el.querySelectorAll('.rep')) {
+    if (fig.querySelector('img')) continue;
+    const [t, id] = fig.dataset.rep.split(':');
+    try {
+      let thumb = '';
+      if (t === 'd') {
+        const d = docs.find((x) => x.id === id);
+        if (!d?.pdf) continue;
+        thumb = await pdfThumb(d.pdf);
+        d.thumb = thumb; await put('documents', d);
+      } else {
+        const fresh = await getCustomer(c.id);
+        const f = (fresh.files || []).find((x) => x.id === id);
+        if (!f?.blob) continue;
+        thumb = await pdfThumb(f.blob);
+        f.thumb = thumb; await put('customers', fresh);
+      }
+      if (!el.isConnected) return;
+      fig.querySelector('.rep-img').innerHTML = `<img src="${thumb}" alt="">`;
+    } catch (e) { console.warn('náhled', e); }
+  }
+}
+
+function wireFiles(el, c, go, docs) {
+  const reload = () => window.dispatchEvent(new HashChangeEvent('hashchange'));
+  fillThumbs(el, c, docs);
+  el.querySelectorAll('[data-rep]').forEach((fig) => fig.addEventListener('click', async (e) => {
+    if (e.target.closest('[data-file-del]')) return;
+    const [t, id] = fig.dataset.rep.split(':');
+    const { openPdfViewer, openImageViewer } = await import('../pdfview.js');
+    if (t === 'd') {
+      const d = docs.find((x) => x.id === id);
+      if (d?.pdf) openPdfViewer(d.pdf, fig.querySelector('b').textContent); else go(`navsteva/${id}`);
+      return;
+    }
+    const f = (c.files || []).find((x) => x.id === id);
+    if (!f) return;
+    if (f.type === 'pdf') openPdfViewer(f.blob, f.name || 'Dokument'); else openImageViewer(f.data, f.name || 'Zpráva');
+  }));
+  el.querySelectorAll('[data-file-rep]').forEach((b) => b.addEventListener('click', async () => {
+    const fresh = await getCustomer(c.id);
+    const f = (fresh.files || []).find((x) => x.id === b.dataset.fileRep);
+    if (f) { f.tag = 'zpráva'; await saveCustomer(fresh); toast('Přesunuto do Kopií zpráv'); reload(); }
+  }));
+  const mod = () => import('../gmailimport.js');
+  el.querySelector('[data-act="files-gmail"]')?.addEventListener('click', async () => {
+    const m = await mod();
+    const r = await m.importFromGmail(c);
+    if (r) await m.afterImport(r, { go, reload }); else reload();
+  });
+  el.querySelector('#files-add')?.addEventListener('change', async (e) => {
+    const m = await mod();
+    const fl = [...(e.target.files || [])];
+    if (!fl.length) return;
+    const entries = [];
+    for (const f of fl) { try { entries.push(await m.fileEntry(f, { name: f.name })); } catch { toast(`${f.name} se nepodařilo načíst`); } }
+    const fresh = await m.saveFiles(c.id, entries);
+    await m.afterImport({ customer: fresh, entries }, { go, reload });
+  });
+  const find = (id) => (c.files || []).find((f) => f.id === id);
+  el.querySelectorAll('[data-file-del]').forEach((b) => b.addEventListener('click', async () => {
+    const ok = await modal({ title: 'Smazat z karty?', body: '<p>Položka se z karty zákazníka odstraní (v Gmailu zůstane).</p>', actions: [{ label: 'Zpět', value: false }, { label: 'Smazat', value: true, kind: 'danger' }] });
+    if (!ok) return;
+    const fresh = await getCustomer(c.id);
+    fresh.files = (fresh.files || []).filter((f) => f.id !== b.dataset.fileDel);
+    await saveCustomer(fresh); reload();
+  }));
+  el.querySelectorAll('[data-file-open]').forEach((b) => b.addEventListener('click', async () => {
+    const f = find(b.dataset.fileOpen);
+    const { openPdfViewer } = await import('../pdfview.js');
+    openPdfViewer(f.blob, f.name || 'Dokument');
+  }));
+  el.querySelectorAll('[data-file-read]').forEach((b) => b.addEventListener('click', async () => {
+    b.disabled = true; b.textContent = 'Čtu…';
+    const m = await mod();
+    if (await m.readReportIntoCard(c.id, find(b.dataset.fileRead))) reload(); else { b.disabled = false; b.textContent = 'Načíst údaje'; }
+  }));
+  el.querySelectorAll('[data-file-job]').forEach((b) => b.addEventListener('click', async () => {
+    const m = await mod();
+    const f = find(b.dataset.fileJob);
+    const near = (c.files || []).filter((x) => x.type === 'photo' && x.subject === f.subject && x.date === f.date);
+    await m.jobFromEntries(c, near, f.text || '', { go, reload });
+  }));
+  el.querySelector('[data-act="files-job"]')?.addEventListener('click', async () => {
+    const m = await mod();
+    await m.jobFromEntries(c, (c.files || []).filter((x) => x.type === 'photo'), '', { go, reload });
   });
 }
 

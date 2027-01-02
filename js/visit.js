@@ -196,6 +196,7 @@ export async function finalize(draft, pdfBuilder) {
   doc.customerName = displayName(customer);
   doc.title = doc.kind === 'doklad' ? doc.purpose : doc.kind === 'protokol' ? 'výchozí revize – protokol' : `${doc.chimneys.length} ${doc.chimneys.length === 1 ? 'komín' : doc.chimneys.length < 5 ? 'komíny' : 'komínů'}${doc.revize ? ' + výchozí revize' : ''}`;
   doc.pdf = await pdfBuilder(doc, customer, s);
+  delete doc.thumb; // náhled v kartě se vytvoří znovu
   // protokol pro revizního technika (s fotodokumentací) – samostatné PDF
   if (hasRevize(doc)) { const { buildProtocolPdf } = await import('./pdf.js'); doc.protocolPdf = await buildProtocolPdf(doc, customer, s); } else delete doc.protocolPdf;
   await put('documents', doc);

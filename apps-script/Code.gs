@@ -1,11 +1,12 @@
 /**
  * Pomocník Google pro aplikaci Kominictví Komplet
  * Běží zdarma pod účtem KominictviJK@gmail.com.
- * Umí: posílat e-maily, číst Gmail (poptávky, nákupy), kalendář „Kominictví“, zálohy na Disk, ARES, banku (Fio).
+ * Umí: posílat e-maily, číst Gmail (poptávky, nákupy, fotky a zprávy ke kartě zákazníka), kalendář „Kominictví“, zálohy na Disk, ARES, banku (Fio).
  *
  * Instalace: script.google.com → Nový projekt → vložit tento kód → Uložit → Nasadit → Nové nasazení →
  * typ „Webová aplikace“, Spustit jako: Já, Přístup: Kdokoli → Nasadit → povolit přístup → zkopírovat URL do aplikace.
  */
+var VERSION = 2; // 2 = import fotek a zpráv z Gmailu ke kartě zákazníka
 var TOKEN = '__TOKEN__'; // tajný klíč – vloží ho aplikace, nesdílej ho
 var CAL_NAME = 'Kominictví';
 var BACKUP_FOLDER = 'Kominictví – zálohy';
@@ -65,6 +66,43 @@ var ACTIONS = {
       });
     });
     return res;
+  },
+
+  version: function () { return { version: VERSION }; },
+
+  // Hledání e-mailů (ke kartě zákazníka): jen přehled, přílohy bez obsahu
+  mailSearch: function (d) {
+    var out = [];
+    var threads = GmailApp.search(d.query || 'has:attachment', 0, Math.min(d.max || 25, 50));
+    threads.forEach(function (t) {
+      t.getMessages().forEach(function (m) {
+        var atts = m.getAttachments({ includeInlineImages: true, includeAttachments: true }).map(function (a, i) {
+          return { idx: i, name: a.getName(), type: a.getContentType(), size: a.getSize() };
+        }).filter(function (a) { return a.type === 'application/pdf' || a.type.indexOf('image/') === 0; });
+        out.push({ id: m.getId(), from: m.getFrom(), to: m.getTo(), subject: m.getSubject(), date: m.getDate().toISOString(),
+          snippet: m.getPlainBody().replace(/\s+/g, ' ').slice(0, 220), attachments: atts });
+      });
+    });
+    out.sort(function (a, b) { return a.date < b.date ? 1 : -1; });
+    return out.slice(0, d.max || 25);
+  },
+
+  // Jeden e-mail: text a vybrané přílohy (fotky, PDF) – max. 8 MB na přílohu, 30 MB celkem
+  mailGet: function (d) {
+    var m = GmailApp.getMessageById(d.id);
+    var want = d.idx || null;
+    var total = 0;
+    var atts = [];
+    m.getAttachments({ includeInlineImages: true, includeAttachments: true }).forEach(function (a, i) {
+      var type = a.getContentType();
+      if (!(type === 'application/pdf' || type.indexOf('image/') === 0)) return;
+      if (want && want.indexOf(i) < 0) return;
+      var size = a.getSize();
+      if (size > 8000000 || total + size > 30000000) { atts.push({ idx: i, name: a.getName(), type: type, size: size, skipped: true }); return; }
+      total += size;
+      atts.push({ idx: i, name: a.getName(), type: type, size: size, base64: Utilities.base64Encode(a.getBytes()) });
+    });
+    return { id: m.getId(), from: m.getFrom(), subject: m.getSubject(), date: m.getDate().toISOString(), text: m.getPlainBody().slice(0, 8000), attachments: atts };
   },
 
   // ---------- Kalendář ----------
