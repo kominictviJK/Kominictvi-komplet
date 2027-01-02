@@ -543,3 +543,7 @@ label.chip input { accent-color: var(--bronze); }
 .btn.copy:active { background: var(--surface); }
 .kv .grow { flex-grow: 1; min-width: 0; overflow-wrap: anywhere; }
 .card-title .grow { flex-grow: 1; }
+
+/* Výchozí revize – povinné fotky pro technika */
+.photo-check { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
+.revize-card { border-left: 4px solid var(--bronze-2); }

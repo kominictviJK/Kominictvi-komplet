@@ -14,7 +14,7 @@ export function podpis() {
 // Text k zaslané zprávě (text č. 8 z knihy aplikace)
 export function reportMessage(doc, customer) {
   if (doc.kind === 'protokol') {
-    return `Dobrý den, v příloze posílám protokol k revizi spalinové cesty č. ${doc.no} – ${displayName(customer)}, ${customer.objects.find((o) => o.id === doc.objectId)?.address?.street || ''}. Fotodokumentaci posílám zvlášť. ${podpis()}`;
+    return `${salutation(customer)} v příloze posílám kopii protokolu k výchozí revizi spalinové cesty a příjmový doklad č. ${doc.no}. Podklady předávám reviznímu technikovi, který Vám revizní zprávu vystaví a zašle. Děkuji za důvěru, ${podpis()}`;
   }
   if (doc.kind === 'doklad') {
     return `${salutation(customer)} v příloze posílám příjmový doklad č. ${doc.no} ze dne ${fmtDate(parseIso(doc.date))}. Děkuji za důvěru, ${podpis()}`;
@@ -22,11 +22,11 @@ export function reportMessage(doc, customer) {
   const obj = customer.objects.find((o) => o.id === doc.objectId) || customer.objects[0];
   const nexts = (obj?.chimneys || []).map(nextCheck).filter(Boolean).sort((a, b) => a - b);
   const when = nexts[0] ? `v ${MONTH_LOC[nexts[0].getMonth()]} ${nexts[0].getFullYear()}` : '';
-  return `${salutation(customer)} v příloze posílám zprávu o provedení kontroly a čištění spalinové cesty č. ${doc.no}. Zprávu si prosím uschovejte, může ji po Vás chtít například pojišťovna.${when ? ` Příští kontrola Vás čeká ${when}, včas se Vám ozvu.` : ''} Děkuji za důvěru, ${podpis()}`;
+  return `${salutation(customer)} v příloze posílám zprávu o provedení kontroly a čištění spalinové cesty č. ${doc.no}. Zprávu si prosím uschovejte, může ji po Vás chtít například pojišťovna.${doc.revize ? ' Podklady k výchozí revizi předávám reviznímu technikovi, který Vám revizní zprávu vystaví a zašle.' : ''}${when ? ` Příští kontrola Vás čeká ${when}, včas se Vám ozvu.` : ''} Děkuji za důvěru, ${podpis()}`;
 }
 
 export function reportSubject(doc) {
-  if (doc.kind === 'protokol') return `Protokol k revizi spalinové cesty č. ${doc.no}`;
+  if (doc.kind === 'protokol') return `Výchozí revize spalinové cesty – protokol a doklad č. ${doc.no}`;
   return doc.kind === 'doklad' ? `Příjmový doklad č. ${doc.no}` : `Zpráva o kontrole a čištění komínu č. ${doc.no}`;
 }
 
@@ -135,4 +135,35 @@ export async function composeEmail(customer, { subject = '', body = null } = {})
   }
   location.href = mailtoUrl(res.to, res.subject, res.body);
   return { ...res, sent: false };
+}
+
+// ---------- Výchozí revize: podklady revizním technikovi ----------
+export async function sendToTechnician(doc, customer, how = 'email') {
+  const { effectiveProtocol, PURPOSES } = await import('./protocol.js');
+  const { buildProtocolPdf } = await import('./pdf.js');
+  const s = settings();
+  const t = s.revize || {};
+  if (!doc.protocolPdf) doc.protocolPdf = await buildProtocolPdf(doc, customer, s);
+  const obj = customer.objects.find((o) => o.id === doc.objectId) || customer.objects[0];
+  const a = obj?.address || {};
+  const addr = [a.street, a.city].filter(Boolean).join(', ');
+  const p = effectiveProtocol(doc);
+  const purpose = (PURPOSES.find(([v]) => v === p.purpose) || [])[1] || '';
+  const name = displayName(customer);
+  const safe = (x) => String(x).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w-]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
+  const files = [new File([doc.protocolPdf], `Protokol-revize-${safe(doc.no)}-${safe(name)}.pdf`, { type: 'application/pdf' })];
+  if (doc.kind === 'zprava' && doc.pdf) files.push(pdfFile(doc, customer));
+  const subject = `Revize spalinové cesty – ${name}, ${addr}`;
+  const text = `Dobrý den, posílám podklady k výchozí revizi spalinové cesty${purpose ? ` (${purpose})` : ''}: ${name}, ${addr}${customer.phones?.[0] ? `, tel. ${customer.phones[0]}` : ''}${customer.email ? `, e-mail ${customer.email}` : ''}. V příloze protokol podepsaný objednavatelem s fotodokumentací (${(doc.photos || []).length} fotek)${files.length > 1 ? ' a zpráva o kontrole a čištění' : ''}. Záloha ${Number(s.cenik.revize).toLocaleString('cs-CZ')} Kč ${doc.payment?.method === 'faktura' ? 'bude vyfakturována' : 'vybrána'}, doplatek ${Number(s.cenik.revizeDoplatek).toLocaleString('cs-CZ')} Kč fakturujete Vy. Děkuji, ${podpis()}`;
+  if (how === 'email' && hasHelper() && t.email) {
+    const ok = await emailDirect({ to: t.email, subject, text, files });
+    return ok ? 'e-mail' : null;
+  }
+  const data = { files, text, title: subject };
+  if (navigator.canShare?.(data)) {
+    try { await navigator.share(data); return 'sdílení'; } catch (e) { if (e.name === 'AbortError') return null; }
+  }
+  window.open(URL.createObjectURL(doc.protocolPdf), '_blank');
+  try { await navigator.clipboard.writeText(text); toast('Protokol otevřen, text pro technika je ve schránce'); } catch { toast('Protokol otevřen v nové kartě'); }
+  return null;
 }

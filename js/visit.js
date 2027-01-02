@@ -5,11 +5,11 @@ import { nextVisitNumber } from './numbering.js';
 import { displayName } from './customers.js';
 import { isoDate } from './ui.js';
 import { label, DEFECTS, RECOMMENDATIONS, APPLIANCE_KINDS } from './catalog.js';
-import { emptyProtocol, protocolMissing } from './protocol.js';
+import { emptyProtocol, protocolMissing, effectiveProtocol, hasRevize, REVIZE_ITEM, EXTRA_DEFAULTS, PURPOSES } from './protocol.js';
 
 export const KINDS = {
   zprava: 'Zpráva o kontrole a čištění',
-  protokol: 'Protokol k revizi',
+  protokol: 'Výchozí revize – nový komín',
   doklad: 'Jen doklad (frézování, ostatní práce)',
 };
 
@@ -65,7 +65,7 @@ export async function lastFinalDocument(customerId, objectId) {
   return docs.sort((a, b) => (b.date + b.createdAt).localeCompare(a.date + a.createdAt))[0] || null;
 }
 
-export async function createDraft({ customerId, objectId, appointmentId = null, kind = 'zprava', sameAsLast = false }) {
+export async function createDraft({ customerId, objectId, appointmentId = null, kind = 'zprava', sameAsLast = false, revize = false }) {
   const s = settings();
   const c = await get('customers', customerId);
   const obj = c.objects.find((o) => o.id === objectId) || c.objects[0];
@@ -89,7 +89,7 @@ export async function createDraft({ customerId, objectId, appointmentId = null, 
       items: kind === 'doklad'
         ? [{ id: uid('i_'), label: 'Frézování komínového průduchu', qty: 1, unit: 'm', price: s.cenik.frezovaniZaMetr }]
         : kind === 'protokol'
-          ? [{ id: uid('i_'), label: 'Příprava revize spalinové cesty', qty: 1, unit: 'ks', price: s.cenik.revize }]
+          ? [{ id: uid('i_'), label: REVIZE_ITEM, qty: 1, unit: 'ks', price: s.cenik.revize }]
           : [{ id: uid('i_'), label: 'Kontrola a čištění spalinové cesty', qty: Math.max(1, chimneys.length), unit: 'ks', price }],
       method: c.type && c.type !== 'osoba' ? 'faktura' : 'namiste', paid: false,
     },
@@ -97,10 +97,24 @@ export async function createDraft({ customerId, objectId, appointmentId = null, 
   };
   if (kind === 'protokol') {
     draft.protocolChimneyId = obj.chimneys[0]?.id || null;
-    draft.protocol = emptyProtocol(obj.chimneys[0], last?.no || '');
+    draft.protocol = emptyProtocol(obj.chimneys[0]);
   }
+  if (kind === 'zprava' && revize) setRevize(draft, true);
   await put('documents', draft);
   return draft;
+}
+
+// Zpráva + výchozí revize: k zprávě se připne protokol pro technika a na doklad položka za přípravu podkladů
+export function setRevize(d, on) {
+  const s = settings();
+  d.revize = !!on;
+  d.payment.items = d.payment.items.filter((i) => i.label !== REVIZE_ITEM);
+  if (on) {
+    d.protocol = { ...structuredClone(EXTRA_DEFAULTS), ...(d.protocol || {}) };
+    d.protocolChimneyId ||= d.chimneys[0]?.id || null;
+    d.payment.items.push({ id: uid('i_'), label: REVIZE_ITEM, qty: 1, unit: 'ks', price: s.cenik.revize });
+  }
+  return d;
 }
 
 export const saveDraft = (d) => put('documents', { ...d, updatedAt: new Date().toISOString() });
@@ -127,7 +141,7 @@ export function suggestConclusion(k) {
 
 // Kontrola před podpisem – co chybí
 export function missing(d, customer) {
-  const out = d.kind === 'protokol' ? protocolMissing(d.protocol) : [];
+  const out = hasRevize(d) ? protocolMissing(effectiveProtocol(d)) : [];
   d.chimneys.forEach((k, i) => {
     const n = d.chimneys.length > 1 ? `${i + 1}) ` : '';
     if (!k.fuel) out.push(`${n}palivo`);
@@ -180,8 +194,10 @@ export async function finalize(draft, pdfBuilder) {
   doc.payment.paid = ['hotove', 'qr', 'namiste', 'karta'].includes(doc.payment.method) ? (['hotove', 'karta'].includes(doc.payment.method) || doc.payment.paid) : false;
   const customer = await get('customers', doc.customerId);
   doc.customerName = displayName(customer);
-  doc.title = doc.kind === 'doklad' ? doc.purpose : doc.kind === 'protokol' ? 'protokol k revizi' : `${doc.chimneys.length} ${doc.chimneys.length === 1 ? 'komín' : doc.chimneys.length < 5 ? 'komíny' : 'komínů'}`;
+  doc.title = doc.kind === 'doklad' ? doc.purpose : doc.kind === 'protokol' ? 'výchozí revize – protokol' : `${doc.chimneys.length} ${doc.chimneys.length === 1 ? 'komín' : doc.chimneys.length < 5 ? 'komíny' : 'komínů'}${doc.revize ? ' + výchozí revize' : ''}`;
   doc.pdf = await pdfBuilder(doc, customer, s);
+  // protokol pro revizního technika (s fotodokumentací) – samostatné PDF
+  if (hasRevize(doc)) { const { buildProtocolPdf } = await import('./pdf.js'); doc.protocolPdf = await buildProtocolPdf(doc, customer, s); } else delete doc.protocolPdf;
   await put('documents', doc);
 
   // protokol: údaje z protokolu se uloží do karty (nový nebo vyvložkovaný komín)
@@ -192,10 +208,12 @@ export async function finalize(draft, pdfBuilder) {
     if (ck) {
       const cm = (v) => (v ? String(Math.round(Number(String(v).replace(',', '.')) * 10)) : '');
       ck.height = p.effHeight || ck.height;
-      ck.liner = { material: { 'šamotová': 'keramika', 'nerezová': 'nerez', 'plastová': 'plast' }[p.liner] || ck.liner?.material || '', materialOther: '', diameter: cm(p.linerDiameterCm) || ck.liner?.diameter || '' };
+      if (p.buildHeight) ck.buildHeight = p.buildHeight;
+      ck.liner = { material: { 'šamotová': 'keramika', 'nerezová/flexi': 'flexibilní nerez', 'nerezová/pevná': 'nerez', 'nerezová': 'nerez', 'plastová': 'plast', 'cihlová': 'cihlová', 'komín jednovrstvý': 'není' }[p.liner] || ck.liner?.material || '', materialOther: '', diameter: cm(p.linerDiameterCm) || ck.liner?.diameter || '' };
       const a = ck.appliances?.[0] || (ck.appliances = [{}])[0];
       a.brand = p.brand || a.brand; a.kw = p.kw || a.kw;
-      a.flue = { material: { 'ocelový': 'ocel', 'nerezový': 'nerez', 'plastový': 'plast' }[p.flue.material] || '', materialOther: '', diameter: cm(p.flue.diameterCm), length: p.flue.length, elbows: p.flue.elbows };
+      a.flue = { material: { 'ocelový': 'ocel', 'nerezový': 'nerez', 'plastový': 'plast' }[p.flue.material] || (p.flue.material === 'jiný' ? 'jiný' : ''), materialOther: p.flue.materialOther || '', diameter: cm(p.flue.diameterCm), length: p.flue.length, elbows: p.flue.elbows };
+      if (p.airSupply) ck.air = p.airSupply;
       ck.revisionPrepared = doc.date;
     }
   }
@@ -214,6 +232,12 @@ export async function finalize(draft, pdfBuilder) {
       });
     }
     if (doc.site) for (const key of SITE_KEYS) obj[key] = doc.site[key];
+  }
+  // výchozí revize: u komínu „čeká na revizní zprávu“, dokud ji technik nepošle (v kartě se označí jako hotová)
+  if (hasRevize(doc)) {
+    const obj = customer.objects.find((o) => o.id === doc.objectId);
+    const ck = obj?.chimneys.find((x) => x.id === doc.protocolChimneyId) || obj?.chimneys[0];
+    if (ck) { ck.revisionPending = { date: doc.date, docId: doc.id, no: doc.no, purpose: label(PURPOSES, effectiveProtocol(doc).purpose) }; ck.revisionPrepared = doc.date; }
   }
   customer.isNew = false;
   await put('customers', customer);

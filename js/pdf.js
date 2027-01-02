@@ -6,7 +6,7 @@ import { paymentTotal, METHOD_LABEL } from './payment.js';
 import { FUEL_LABEL, intervalMonths } from './lhuty.js';
 import { displayName } from './customers.js';
 import { parseIso, fmtDate } from './ui.js';
-import { protocolRows, protocolDefects } from './protocol.js';
+import { protocolDefects, effectiveProtocol, consentText, PURPOSES, P_LINERS, CLEANING } from './protocol.js';
 import { objectLine, placeTxt, applianceLine, flueLine, chimneyBullets, airLine, accessBullets, chimneyTitle } from './reporttext.js';
 import { HIDDEN_PARTS_TEXT } from './catalog.js';
 
@@ -492,52 +492,145 @@ async function images(doc, d, s) {
   return { stamp: await emb(s.firma.razitko), sign: await emb(s.firma.podpis), payer: await emb(d.signature) };
 }
 
-function protocolBody(ctx, d, imgs) {
-  const p = d.protocol;
-  const chimney = null;
-  ctx.sectionTitle('ÚDAJE O SPALINOVÉ CESTĚ A SPOTŘEBIČI');
-  if (p.checkReportNo) { ctx.text('Číslo kontrolní zprávy', M, ctx.y, { size: 8.5, color: C.muted }); ctx.text(p.checkReportNo, M + 190, ctx.y, { font: ctx.f.s, size: 9.5 }); ctx.y += 14; }
-  for (const [l, v] of protocolRows(p, chimney)) {
-    const top = ctx.y;
-    ctx.para(l, M, 180, { size: 8.5, color: C.muted, lh: 11 });
-    const yl = ctx.y; ctx.y = top;
-    ctx.para(v, M + 190, W - 2 * M - 190, { font: ctx.f.s, size: 9.5, lh: 12 });
-    ctx.y = Math.max(ctx.y, yl) + 1.5;
-    ctx.line(M, ctx.y, W - M, { thickness: 0.4 }); ctx.y += 3;
+// ---------- Výchozí revize: protokol na formuláři revizního technika (stejná pole a pořadí jako jeho formulář) ----------
+const addrOf = (o) => { const a = o?.address || {}; return [[a.street, o?.part].filter(Boolean).join(' – '), [a.zip, a.city].filter(Boolean).join(' ')].filter(Boolean).join(', '); };
+
+// řádek formuláře: text, zaškrtávací políčka a vyplněné hodnoty (podtržené), zalamuje po slovech
+function formLine(ctx, segs, { size = 10, lh = 19.5 } = {}) {
+  let x = M;
+  const maxX = W - M;
+  const y0 = () => ctx.y;
+  const put = (w) => { if (x > M && x + w > maxX) { ctx.y += lh; x = M; } };
+  for (const sg of segs) {
+    if (sg.box !== undefined) {
+      const tw = ctx.width(sg.t, ctx.f.r, size), bw = size * 0.82;
+      put(bw + 4 + tw);
+      const by = y0() + 0.5;
+      if (!ctx.dry) {
+        ctx.p.drawRectangle({ x, y: H - by - bw, width: bw, height: bw, borderColor: C.ink, borderWidth: 0.9 });
+        if (sg.box) {
+          ctx.p.drawLine({ start: { x: x + 1.6, y: H - by - 1.6 }, end: { x: x + bw - 1.6, y: H - by - bw + 1.6 }, thickness: 1.4, color: C.ink });
+          ctx.p.drawLine({ start: { x: x + bw - 1.6, y: H - by - 1.6 }, end: { x: x + 1.6, y: H - by - bw + 1.6 }, thickness: 1.4, color: C.ink });
+        }
+      }
+      x += bw + 3;
+      ctx.text(sg.t, x, y0(), { size, font: sg.box ? ctx.f.b : ctx.f.r });
+      x += tw + 9;
+    } else if (sg.v !== undefined) {
+      const words = clean(String(sg.v || '').trim()).split(/\s+/).filter(Boolean);
+      const min = sg.min ?? 60;
+      if (!words.length) {
+        const w = x + min > maxX && maxX - x >= 40 ? maxX - x : min; // prázdné pole: raději kratší linka na stejném řádku
+        put(w); ctx.line(x, y0() + size + 1.5, x + w, { color: C.muted, thickness: 0.6 }); x += w + 6; continue;
+      }
+      let first = true, startX = null;
+      for (const w of words) {
+        const ww = ctx.width(w, ctx.f.s, size) + (first ? 0 : ctx.width(' ', ctx.f.s, size));
+        if (x > M && x + ww > maxX) { if (startX !== null) ctx.line(startX, y0() + size + 1.5, x, { color: C.muted, thickness: 0.6 }); ctx.y += lh; x = M; startX = null; first = true; }
+        if (startX === null) startX = x;
+        ctx.text(first ? w : ` ${w}`, x, y0(), { size, font: ctx.f.s, color: C.ink });
+        x += first ? ctx.width(w, ctx.f.s, size) : ww; first = false;
+      }
+      const endX = Math.max(x + 4, startX + Math.min(min, maxX - startX));
+      ctx.line(startX, y0() + size + 1.5, endX, { color: C.muted, thickness: 0.6 });
+      x = endX + 6;
+    } else {
+      const font = sg.bold ? ctx.f.b : ctx.f.r;
+      for (const w of clean(sg.t).split(' ').filter(Boolean)) {
+        const ww = ctx.width(w, font, size);
+        put(ww);
+        ctx.text(w, x, y0(), { size, font });
+        x += ww + ctx.width(' ', font, size);
+      }
+      x += 2;
+    }
   }
-  ctx.y += 6;
-  ctx.sectionTitle('ZJIŠTĚNÉ NEDOSTATKY');
-  const defects = protocolDefects(p);
-  const kv = (l, v) => { const top = ctx.y; ctx.text(l, M, top, { size: 8.5, color: C.muted }); ctx.para(v, M + 190, W - 2 * M - 190, { font: ctx.f.s, size: 9.5, lh: 12 }); ctx.y = Math.max(ctx.y, top + 12) + 2; };
-  kv('Odstraněné na místě', p.fixedText || 'žádné');
-  kv('Neodstraněné na místě', defects.length ? defects.join(' · ') : 'žádné');
-  kv('Termín odstranění nedostatků', defects.length ? (p.deadline.mode === 'neprodlene' ? 'neprodleně' : p.deadline.mode === 'datum' && p.deadline.date ? `do ${fmtDate(parseIso(p.deadline.date))}` : 'nebyl stanoven') : 'nebyl stanoven');
-  ctx.y += 10;
-  // Zapsal (razítko + podpis) a podpis objednavatele
+  ctx.y += lh;
+}
+
+function drawProtocol(ctx, d, customer, s, imgs, p, object) {
+  const opt = (list, cur) => list.map((t) => ({ box: Array.isArray(cur) ? cur.includes(t) : cur === t, t }));
+  const num = (v) => String(v ?? '').replace('.', ',');
+  const fl = p.flue || {};
+  // hlavička: nadpis formuláře vlevo, kdo zapsal vpravo
   const top = ctx.y;
-  stampAndSign(ctx, M, top, imgs, 'zapsal: razítko a podpis');
-  if (imgs.payer) { const h = 34, w = Math.min(150, h * imgs.payer.width / imgs.payer.height); ctx.image(imgs.payer, W - M - 170, top + 8, w, w * imgs.payer.height / imgs.payer.width); }
-  ctx.line(W - M - 190, top + 48, W - M, { color: C.muted });
-  ctx.text('podpis objednavatele', W - M - 95 - ctx.width('podpis objednavatele', ctx.f.r, 7) / 2, top + 51, { size: 7, color: C.muted });
-  ctx.y = top + 64;
+  ctx.text('PROTOKOL – Revize spalinové cesty', M, top + 2, { font: ctx.f.h, size: 17 });
+  const right = [[s.firma.znacka, ctx.f.b, 9], [`tel. ${s.firma.telefon} · IČO ${s.firma.ico}`, ctx.f.r, 8.5], [d.kind === 'zprava' ? `ke zprávě o kontrole a čištění č. ${d.no || '—'}` : `protokol č. ${d.no || '—'}`, ctx.f.r, 8.5]];
+  right.forEach(([t, font, size], i) => ctx.text(t, W - M - ctx.width(t, font, size), top + i * 11.5, { font, size, color: i ? C.muted : C.ink }));
+  ctx.y = top + 36; ctx.line(M, ctx.y, W - M, { thickness: 1.6, color: C.bronze2 }); ctx.y += 12;
+
+  const home = customer.objects?.[0];
+  formLine(ctx, [{ t: 'Objednavatel:' }, { v: displayName(customer), min: 250 }, { t: 'Datum:' }, { v: fmtDate(parseIso(d.date)), min: 90 }]);
+  formLine(ctx, [{ v: addrOf(home), min: W - 2 * M - 10 }]);
+  formLine(ctx, [{ t: 'Tel:' }, { v: (customer.phones || []).filter(Boolean).join(', '), min: 170 }, { t: 'Email:' }, { v: customer.email || '', min: 180 }]);
+  formLine(ctx, [{ t: 'Adresa kontrolovaného objektu:' }, { v: addrOf(object) + (p.chimneyLabel ? ` (${p.chimneyLabel})` : ''), min: 300 }]);
+  ctx.y += 3;
+  formLine(ctx, [{ t: 'Určení Revize:', bold: true }, ...PURPOSES.map(([v, l]) => ({ box: p.purpose === v, t: l }))]);
+  formLine(ctx, [{ t: 'Údaje o spotřebiči: Značka/typ:' }, { v: p.brand, min: 190 }, { t: 'Výkon:' }, { v: num(p.kw), min: 50 }, { t: 'kW' }]);
+  formLine(ctx, [{ t: 'Druh paliva:' }, { v: p.fuelText, min: 130 }, { t: 'Umístění spotřebiče/patro:' }, { v: p.placementText, min: 140 }]);
+  formLine(ctx, [{ t: 'Specifikace kouřovodu:' }, ...opt(['ocelový', 'nerezový', 'plastový'], fl.material).map((o) => ({ ...o, t: o.t[0].toUpperCase() + o.t.slice(1) })), { box: fl.material === 'jiný', t: 'Jiný' }, { v: fl.material === 'jiný' ? fl.materialOther : '', min: 110 }]);
+  formLine(ctx, [{ t: 'Průměr' }, { v: fl.diameterCm, min: 50 }, { t: 'cm v Délce' }, { v: num(fl.length), min: 50 }, { t: 'm Koleno' }, { v: elbowsText(fl.elbows) || '', min: 150 }]);
+  formLine(ctx, [{ t: 'Stavební výška:' }, { v: num(p.buildHeight), min: 50 }, { t: 'm, Účinná výška:' }, { v: num(p.effHeight), min: 50 }, { t: 'm, Průměr vložky:' }, { v: p.linerDiameterCm, min: 50 }, { t: 'cm.' }]);
+  formLine(ctx, [{ t: 'Vložka:' }, ...opt(P_LINERS, p.liner)]);
+  formLine(ctx, [{ t: 'Čištění komína se provádí:' }, ...opt(CLEANING, p.cleaning)]);
+  formLine(ctx, [{ t: 'Vybírací otvor je umístěn:' }, { v: p.openingPlace, min: 300 }]);
+  formLine(ctx, [{ t: 'Komín je po celé délce:' }, { box: !!p.plastered, t: 'omítnutý' }, { box: !p.plastered, t: 'není, kde:' }, { v: p.plastered ? '' : p.plasteredWhere, min: 200 }]);
+  formLine(ctx, [{ t: 'Výrobce komína, komponentů či vložek:' }, { v: p.manufacturer, min: 250 }]);
+  formLine(ctx, [{ t: 'Zhotovitel konstrukce spalinové cesty:' }, { box: p.contractor === 'svépomocí', t: 'svépomocí' }, { box: p.contractor === 'firma', t: 'firma:' }, { v: p.contractor === 'firma' ? p.contractorName : '', min: 150 }]);
+  formLine(ctx, [{ t: 'Popis stavby:' }, { v: p.building, min: 140 }, { t: 'Typ střechy:' }, ...opt(['sedlová', 'valbová'], p.roof), { box: p.roof === 'jiná', t: 'jiná:' }, { v: p.roof === 'jiná' ? p.roofOther : '', min: 70 }]);
+  formLine(ctx, [{ t: 'Je komínové těleso v bezpečné vzdálenosti (5 cm) od spalných konstrukcí?' }, { box: !!p.safeDistance, t: 'ano' }, { box: !p.safeDistance, t: 'NENÍ, kde:' }, { v: p.safeDistance ? '' : p.safeDistanceWhere, min: 160 }]);
+  formLine(ctx, [{ t: 'Přívod vzduchu pro spotřebič je zajištěn z:' }, { v: p.airSupply, min: 250 }]);
+  formLine(ctx, [{ t: 'Je v prostoru spotřebiče nainstalován další ventilátor:' }, { box: !!p.fan, t: 'ano, jaký/kde:' }, { v: p.fan ? p.fanWhat : '', min: 110 }, { box: !p.fan, t: 'ne' }]);
+  const defects = protocolDefects(p);
+  formLine(ctx, [{ t: 'Zjištěné závady, které nebyly odstraněny na místě:' }, { v: defects.length ? defects.join('; ') : 'žádné', min: 200 }]);
+  ctx.y += 8;
+  ctx.para(consentText(s, d.payment?.method), M, W - 2 * M, { size: 9.5, lh: 12.5 });
+  ctx.y += 10;
+  // Zapsal (razítko s podpisem) a podpis objednavatele
+  const st = ctx.y;
+  ctx.text('Zapsal:', M, st, { font: ctx.f.b, size: 10 });
+  const bottom = stampAndSign(ctx, M + 40, st + 4, imgs, '', { below: true, maxH: 70 }) || st + 64;
+  ctx.text('Podpis objednavatele:', W - M - 230, st, { font: ctx.f.b, size: 10 });
+  const sig = imgs.protocolSign;
+  if (sig) { const h = 42, w = Math.min(190, h * sig.width / sig.height); ctx.image(sig, W - M - 200, st + 14, w, w * sig.height / sig.width); }
+  ctx.line(W - M - 210, st + 62, W - M, { color: C.muted });
+  ctx.text(displayName(customer), W - M - 105 - ctx.width(displayName(customer), ctx.f.r, 7.5) / 2, st + 65, { size: 7.5, color: C.muted });
+  ctx.y = Math.max(bottom, st + 80);
+}
+
+async function protocolImages(doc, d, s) {
+  const imgs = await images(doc, d, s);
+  imgs.protocolSign = d.protocolSignature ? await doc.embedPng(dataUrlBytes(d.protocolSignature)) : null;
+  return imgs;
+}
+
+// Pro revizního technika: protokol + fotodokumentace
+export async function buildProtocolPdf(d, customer, s, { photos = true } = {}) {
+  const object = customer.objects.find((o) => o.id === d.objectId) || customer.objects[0];
+  const { doc, f } = await setup(`Protokol – revize spalinové cesty ${d.no || ''}`);
+  const imgs = await protocolImages(doc, d, s);
+  const ctx = new Ctx(doc, f, null);
+  ctx.page();
+  drawProtocol(ctx, d, customer, s, imgs, effectiveProtocol(d), object);
+  if (photos) await photoPages(ctx, doc, d.photos || []);
+  footers(ctx, s, d.no || '');
+  return new Blob([await doc.save()], { type: 'application/pdf' });
 }
 
 export async function buildVisitPdf(d, customer, s) {
   const object = customer.objects.find((o) => o.id === d.objectId) || customer.objects[0];
   if (d.kind === 'protokol') {
-    const { doc, f, logo } = await setup(`Protokol ${d.no}`);
-    const imgs = await images(doc, d, s);
-    const header = (ctx, cont) => drawHeader(ctx, { logo, cont, title: 'PROTOKOL – REVIZE\nSPALINOVÉ CESTY', sub: 'podklad pro revizi spalinové cesty', no: { label: 'PROTOKOL Č.', value: d.no }, date: fmtDate(parseIso(d.date)) });
-    const ctx = new Ctx(doc, f, header);
+    // nový komín: zákazník dostane kopii protokolu a příjmový doklad (technik protokol s fotkami zvlášť)
+    const { doc, f, logo } = await setup(`Výchozí revize ${d.no}`);
+    const imgs = await protocolImages(doc, d, s);
+    const ctx = new Ctx(doc, f, null);
     ctx.page();
-    parties(ctx, s, customer, object, 'ZADAVATEL');
-    protocolBody(ctx, d, imgs);
-    const y0 = ctx.y; ctx.dry = true; receipt(ctx, d, customer, s, imgs.payer, imgs, false); const h = ctx.y - y0; ctx.y = y0; ctx.dry = false;
-    const bottom = H - M - 22;
-    if (ctx.y + h > bottom) ctx.page();
-    ctx.y = Math.max(ctx.y, bottom - h);
-    receipt(ctx, d, customer, s, imgs.payer, imgs, false);
-    await photoPages(ctx, doc, d.photos || []);
+    drawProtocol(ctx, d, customer, s, imgs, effectiveProtocol(d), object);
+    ctx.header = (c) => drawHeader(c, { logo, title: 'PŘÍJMOVÝ\nPOKLADNÍ DOKLAD', sub: s.firma.dph, no: { label: 'DOKLAD Č.', value: d.no }, date: fmtDate(parseIso(d.date)) });
+    ctx.page();
+    parties(ctx, s, customer, object);
+    ctx.sectionTitle('POLOŽKY');
+    receipt(ctx, d, customer, s, imgs.payer, imgs, true);
     footers(ctx, s, d.no);
     return new Blob([await doc.save()], { type: 'application/pdf' });
   }

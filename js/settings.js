@@ -18,7 +18,8 @@ export const DEFAULTS = {
   },
   cenik: {
     kontrola: [450, 500, 600],
-    revize: 1500,
+    revize: 1000,          // moje část za výchozí revizi (příprava podkladů)
+    revizeDoplatek: 2500,  // fakturuje revizní technik sám
     frezovaniZaMetr: 500,
     kamera: 0,
     dopravaZaKm: 7,
@@ -39,6 +40,8 @@ export const DEFAULTS = {
     upominkaDny: [0, 14],
   },
   dokumenty: { dokladZvlast: true },
+  // výchozí revize: kontakt na revizního technika (vyplní se v Nastavení) a text nad podpisy v protokolu ('' = výchozí)
+  revize: { technik: '', email: '', telefon: '', text: '' },
   rezim: {
     zkusebni: true,        // zkušební režim do přepnutí na ostrý provoz
     ostryOd: null,
@@ -75,6 +78,12 @@ export async function loadSettings() {
     const fix = (o) => { for (const [k, v] of Object.entries(o || {})) { if (typeof v === 'string' && v.includes(OLD)) o[k] = v.split(OLD).join(cache.firma.znacka); else if (v && typeof v === 'object') fix(v); } };
     fix(cache.texty);
     cache.migrace = [...(cache.migrace || []), 'znacka-jk'];
+    await put('settings', { key: 'app', value: cache, updatedAt: new Date().toISOString() });
+  }
+  // jednorázově: od 2. 1. 2027 je za revizi moje část 1 000 Kč, technik si 2 500 Kč fakturuje sám
+  if (!(cache.migrace || []).includes('revize-2027')) {
+    if (Number(cache.cenik.revize) === 1500) cache.cenik.revize = 1000;
+    cache.migrace = [...(cache.migrace || []), 'revize-2027'];
     await put('settings', { key: 'app', value: cache, updatedAt: new Date().toISOString() });
   }
   applyCatalog(cache.katalog);

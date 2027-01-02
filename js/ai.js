@@ -90,9 +90,9 @@ export function readOldReport(dataUrl) {
 }
 
 // Označení fotky z kontroly (fotodokumentace)
-export const PHOTO_TAGS = ['štítek', 'kouřovod', 'závada', 'ústí komína', 'revizní dvířka', 'komínové těleso', 'spotřebič', 'půda', 'střecha', 'jiné'];
+export const PHOTO_TAGS = ['štítek', 'spotřebič', 'kouřovod', 'vybírací otvor', 'revizní dvířka', 'půda', 'ústí komína', 'střecha', 'přívod vzduchu', 'hořlavé konstrukce', 'komínové těleso', 'závada', 'jiné'];
 export function tagPhoto(dataUrl) {
-  return ask([imagePart(dataUrl), { type: 'text', text: `Fotka z kominické kontroly. Vyber jeden štítek z ${JSON.stringify(PHOTO_TAGS)} a stručně (max 8 slov, česky) popiš, co je vidět – u závady jakou. Vrať POUZE JSON {"tag": "", "note": ""}` }], { max: 120 });
+  return ask([imagePart(dataUrl), { type: 'text', text: `Fotka z kominické kontroly. Vyber jeden štítek z ${JSON.stringify(PHOTO_TAGS)} (vybírací otvor = dvířka v patě komína; půda = komín nebo čisticí dvířka na půdě; hořlavé konstrukce = trámy, krokve, bednění u komína; přívod vzduchu = mřížka nebo potrubí přívodu vzduchu) a stručně (max 8 slov, česky) popiš, co je vidět – u závady jakou. Vrať POUZE JSON {"tag": "", "note": ""}` }], { max: 120 });
 }
 
 export async function testAi() {

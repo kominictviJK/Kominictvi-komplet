@@ -138,6 +138,21 @@ export async function render(el, { args, go }) {
     toast('Zákazník smazán (do 30 dní ho vrátíš z koše)');
     go('zakaznici');
   });
+  // výchozí revize: technik poslal revizní zprávu → číslo se uloží ke komínu a převezme se do dalších zpráv
+  el.querySelectorAll('[data-rev-done]').forEach((b) => b.addEventListener('click', async () => {
+    const [oid, kid] = b.dataset.revDone.split('|');
+    const no = await modal({ title: 'Revize hotová', body: '<label class="field"><span>Číslo revizní zprávy (od technika)</span><input class="input" id="rv-no" autocomplete="off" placeholder="např. 12/2027"></label><p class="sub">Číslo se objeví v dalších zprávách o kontrole.</p>', actions: [{ label: 'Zrušit', value: null }, { label: 'Uložit', kind: 'primary', value: (root) => root.querySelector('#rv-no').value.trim() || '—' }], onOpen: (root) => setTimeout(() => root.querySelector('#rv-no').focus(), 50) });
+    if (!no) return;
+    const fresh = await getCustomer(c.id);
+    const ck = fresh.objects.find((x) => x.id === oid)?.chimneys.find((x) => x.id === kid);
+    if (!ck) return;
+    if (no !== '—') ck.revisionNo = no;
+    ck.revisionDone = new Date().toISOString().slice(0, 10);
+    delete ck.revisionPending;
+    await saveCustomer(fresh);
+    toast('Revize označena jako hotová');
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+  }));
   el.querySelector('[data-act="mail"]').addEventListener('click', async () => {
     const { composeEmail } = await import('../share.js');
     const r = await composeEmail(c);
@@ -182,7 +197,8 @@ function objectCard(c, o, everyone, today) {
             <span><b style="color:var(--ink)">${k.label}</b><br>${FUEL_LABEL[k.fuel]}${k.condensing ? ' · kondenzační' : ''}</span>
             <span style="flex-grow:1;display:flex;flex-direction:column;gap:3px">
               ${k.appliances.map((ap) => html`<span>${ap.kind}${ap.brand ? ` ${ap.brand}` : ''}${ap.kw ? `, ${ap.kw} kW` : ''}${ap.floor ? ` · ${ap.floor}` : ''}</span>`)}
-              <span class="sub" style="font-size:14px">Poslední kontrola: ${k.lastCheck ? fmtDate(parseIso(k.lastCheck)) : 'neznámá'}${n ? ` · další: ${fmtDate(n)}` : ''}</span>
+              <span class="sub" style="font-size:14px">Poslední kontrola: ${k.lastCheck ? fmtDate(parseIso(k.lastCheck)) : 'neznámá'}${n ? ` · další: ${fmtDate(n)}` : ''}${k.revisionNo ? ` · revizní zpráva ${k.revisionNo}` : ''}</span>
+              ${k.revisionPending ? html`<span class="inline" style="gap:8px;flex-wrap:wrap"><span class="tag warn">čeká na revizní zprávu</span><span class="sub">výchozí revize ${k.revisionPending.purpose || ''} · protokol ${k.revisionPending.no || ''} z ${fmtDate(parseIso(k.revisionPending.date))}</span><button class="btn small soft" data-rev-done="${o.id}|${k.id}">Revize hotová</button></span>` : ''}
             </span>
             <span class="tag ${DUE_TAG[due.state]}">${due.label}</span>
           </div>`;

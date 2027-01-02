@@ -15,10 +15,12 @@ import { html, raw, toast, modal, fmtDate } from '../ui.js';
 import { APP_VERSION } from '../version.js';
 import { catalogList, CUSTOM_GROUPS } from '../catalog.js';
 import { uid } from '../db.js';
+import { consentText } from '../protocol.js';
 
 const SECTIONS = [
   { id: 'firma', label: 'Firma a já', sub: (s) => 'údaje, logo, razítko, podpis, účet', warn: (s) => !s.firma.ucet || !s.firma.razitko },
   { id: 'cenik', label: 'Ceník', sub: (s) => `${s.cenik.kontrola.join(' / ')} · frézování ${s.cenik.frezovaniZaMetr}/m · ${s.cenik.dopravaZaKm} Kč/km` },
+  { id: 'revize', label: 'Výchozí revize', sub: (s) => `${s.cenik.revize} Kč moje · ${s.cenik.revizeDoplatek} Kč technik${s.revize?.technik ? ` · ${s.revize.technik}` : ''}`, warn: (s) => !s.revize?.email },
   { id: 'cislovani', label: 'Dokumenty a číslování', sub: () => 'šablony · číselné řady' },
   { id: 'katalog', label: 'Katalog závad', sub: (s) => `${catalogList('defects', s.katalog).filter((x) => !x.hidden).length} nedostatků · ${catalogList('recs', s.katalog).filter((x) => !x.hidden).length} doporučení` },
   { id: 'texty', label: 'Texty pro zákazníky', sub: () => 'SMS a e-maily · 10 šablon' },
@@ -38,10 +40,15 @@ const FIELDS = {
     ['firma.slogan', 'Slogan'], ['firma.opravneni', 'Oprávnění (na zprávě)'],
   ],
   cenik: [
-    ['cenik.kontrola', 'Ceny kontroly (Kč)', '450, 500, 600', 'list'], ['cenik.revize', 'Revize (Kč)', '', 'num'],
+    ['cenik.kontrola', 'Ceny kontroly (Kč)', '450, 500, 600', 'list'],
     ['cenik.frezovaniZaMetr', 'Frézování za metr (Kč)', '', 'num'], ['cenik.kamera', 'Prohlídka kamerou (Kč)', '0 = zadám ručně', 'num'],
     ['cenik.dopravaZaKm', 'Doprava za km (Kč)', '', 'num'], ['cenik.prirazkaMaterial', 'Přirážka na materiál (%)', '', 'num'],
     ['cenik.splatnostDni', 'Splatnost faktur (dní)', '', 'num'],
+  ],
+  revize: [
+    ['cenik.revize', 'Moje část – příprava podkladů (Kč)', '1000', 'num'], ['cenik.revizeDoplatek', 'Doplatek revizního technika (Kč)', 'fakturuje sám', 'num'],
+    ['revize.technik', 'Revizní technik', 'jméno'], ['revize.email', 'E-mail technika', 'kam posílat protokol'], ['revize.telefon', 'Telefon technika', ''],
+    ['revize.text', 'Text nad podpisy v protokolu', 'prázdné = výchozí text'],
   ],
   finance: [
     ['finance.pausalPasmo', 'Pásmo paušální daně (1–3)', '', 'num'],
@@ -110,6 +117,12 @@ function renderForm(box, section, s) {
         return html`<label class="kv"><span>${label}</span><input data-path="${path}" data-type="${type || 'text'}" value="${Array.isArray(v) ? v.join(', ') : v ?? ''}" placeholder="${ph || ''}" inputmode="${type === 'num' ? 'numeric' : 'text'}"></label>`;
       })}
     </div>
+    ${section.id === 'revize' ? html`<div class="card" style="margin-top:12px">
+      <h3>Jak to funguje</h3>
+      <p class="sub" style="margin:6px 0">Při návštěvě zvol <b>Výchozí revize</b>. Když se v komíně už topilo, vyplníš běžnou zprávu o kontrole a čištění a k ní jen pár údajů navíc – protokol se vyplní sám. U nového komínu se dělá jen protokol. Na dokladu je tvoje část ${s.cenik.revize} Kč, doplatek ${s.cenik.revizeDoplatek} Kč fakturuje technik sám (do tržeb se nepočítá).</p>
+      <p class="sub" style="margin:6px 0 0"><b>Výchozí text nad podpisy:</b> ${consentText(s, 'namiste')}</p>
+      <p class="sub" style="margin:6px 0 0">Vlastní text: {moje}, {doplatek}, {firma} a {uhrazeno} se doplní samy.</p>
+    </div>` : ''}
     ${section.id === 'firma' ? html`
       <div class="grid c3" style="margin-top:12px">
         <div class="card" style="display:flex;flex-direction:column;align-items:center;gap:10px">

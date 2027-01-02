@@ -14,14 +14,14 @@ import { saveSettings } from '../settings.js';
 import { chimneyBullets, accessBullets, objectLine } from '../reporttext.js';
 import {
   KINDS, createDraft, saveDraft, openDraftForAppointment, lastFinalDocument, chimneyFrom, suggestConclusion, missing, finalize, reserveNumber,
-  DETAIL_DEFAULTS, siteFrom, warnings, REVISION_NOTE,
+  DETAIL_DEFAULTS, siteFrom, warnings, REVISION_NOTE, setRevize,
 } from '../visit.js';
 import { buildVisitPdf } from '../pdf.js';
 import { spdString, qrSvg, paymentTotal, METHODS, METHOD_LABEL } from '../payment.js';
 import { signSheet } from '../signature.js';
 import { openDrafts, draftsPanel, wireDrafts, reopenDoc } from '../docactions.js';
 import { eetSettings, docEetState, retryRecord, STATE_LABEL } from '../trzby.js';
-import { shareDocument } from '../share.js';
+import { shareDocument, sendToTechnician } from '../share.js';
 import { html, raw, icon, toast, modal, fmtMoney, fmtDate, parseIso } from '../ui.js';
 import { uid } from '../db.js';
 import { hasAi, readLabel, tagPhoto, PHOTO_TAGS, readOldReport } from '../ai.js';
@@ -31,7 +31,7 @@ import { photoData } from './finance.js';
 import { all } from '../db.js';
 import { offerTotals, customerUnitPrice } from '../finance.js';
 import { KIND_LABEL } from '../planning.js';
-import { PURPOSES, P_FLUES, P_LINERS, CLEANING, ROOFS, CONTRACTORS } from '../protocol.js';
+import { PURPOSES, P_FLUES, P_LINERS, CLEANING, ROOFS, CONTRACTORS, hasRevize, effectiveProtocol, photoChecklist, protocolDefects, flueText } from '../protocol.js';
 
 const STEPS = [['formular', 'Zpráva'], ['platba', 'Platba'], ['podpis', 'Podpis'], ['hotovo', 'Odeslání']];
 
@@ -76,6 +76,8 @@ async function chooseTemplate(el, args, go) {
   const drafts = await openDrafts(c.id);
   const dNames = new Map([[c.id, displayName(c)]]);
   const job = await jobForVisit(c, appointment);
+  const apQ = appointment?.inquiryId ? await get('inquiries', appointment.inquiryId) : null;
+  const revJob = apQ?.kind === 'revize' ? apQ : null;
   const tile = (kind, title, sub, extra = '') => html`
     <button class="template ${extra}" data-kind="${kind}">
       <b>${title}</b><span>${sub}</span>
@@ -95,13 +97,21 @@ async function chooseTemplate(el, args, go) {
       ${last ? tile('same', 'Beze změn jako loni', `Převezme celou zprávu ${last.no}. Zkontroluješ jen závěr a cenu.`, 'accent') : ''}
       ${tile('zprava', 'Zpráva o kontrole a čištění', last ? 'Předvyplní se technický popis z minulé zprávy' : `${obj.chimneys.length} ${obj.chimneys.length === 1 ? 'komín' : 'komíny'} z karty zákazníka`)}
       ${tile('doklad', 'Jen doklad', 'Frézování, prohlídka kamerou, ostatní práce – doklad s podpisem')}
-      ${tile('protokol', 'Protokol k revizi', 'Podklad pro revizní techničku – údaje se uloží do karty')}
+      ${tile('revize', 'Výchozí revize', 'Protokol pro revizního technika – s kontrolou a čištěním, nebo u nového komínu jen protokol', revJob ? 'accent' : '')}
     </div>
   `);
   wireDrafts(el, drafts, dNames, () => chooseTemplate(el, args, go));
   el.querySelectorAll('[data-kind]').forEach((b) => b.addEventListener('click', async () => {
-    const k = b.dataset.kind;
-    const d = await createDraft({ customerId: c.id, objectId: obj.id, appointmentId: appointment?.id, kind: k === 'same' ? 'zprava' : k === 'fromjob' ? 'doklad' : k, sameAsLast: k === 'same' });
+    let k = b.dataset.kind;
+    let revize = false;
+    if (k === 'revize') {
+      const used = await modal({ title: 'Výchozí revize', body: '<p>Topilo se už v komíně?</p><p class="sub">Když ano, uděláš běžnou zprávu o kontrole a čištění a protokol se z ní vyplní sám. U nového komínu se dělá jen protokol.</p>', actions: [{ label: 'Zrušit', value: null }, { label: 'Ne – nový komín, jen protokol', value: 'novy' }, { label: 'Ano – i kontrola a čištění', value: 'topilo', kind: 'primary' }] });
+      if (!used) return;
+      k = used === 'topilo' ? 'zprava' : 'protokol';
+      revize = used === 'topilo';
+    }
+    const d = await createDraft({ customerId: c.id, objectId: obj.id, appointmentId: appointment?.id, kind: k === 'same' ? 'zprava' : k === 'fromjob' ? 'doklad' : k, sameAsLast: k === 'same', revize });
+    if (revJob && (revize || k === 'protokol')) d.fromInquiryId = revJob.id;
     if (k === 'same') d.step = 'platba';
     if (k === 'fromjob') Object.assign(d, docFromJob(job, d));
     await saveDraft(d);
@@ -113,7 +123,7 @@ async function chooseTemplate(el, args, go) {
 async function jobForVisit(c, appointment) {
   const usable = (o) => o && o.status !== 'rejected' && !o.doneDocId && o.items?.length;
   let q = appointment?.inquiryId ? await get('inquiries', appointment.inquiryId) : null;
-  if (q?.kind === 'kontrola') return null;
+  if (q?.kind === 'kontrola' || q?.kind === 'revize') return null;
   let offer = q?.offerId ? await get('offers', q.offerId) : null;
   if (!q && !appointment) {
     const offers = (await all('offers')).filter((o) => o.customerId === c.id && o.status === 'accepted' && usable(o));
@@ -146,7 +156,7 @@ function docFromJob(job, d) {
 function draw(ctx) {
   const { el, d, customer } = ctx;
   const obj = customer.objects.find((o) => o.id === d.objectId) || customer.objects[0];
-  const steps = d.kind === 'doklad' ? STEPS.slice(1) : STEPS;
+  const steps = d.kind === 'doklad' ? STEPS.slice(1) : d.kind === 'protokol' ? [['formular', 'Protokol'], ...STEPS.slice(1)] : STEPS;
   const idx = steps.findIndex(([k]) => k === d.step);
   el.innerHTML = String(html`
     <div class="page-head" style="margin-bottom:10px">
@@ -259,17 +269,28 @@ function stepForm(box, ctx) {
     ${siteForm(d.site)}
     ${d.chimneys.map((k, i) => chimneyForm(k, i, d.chimneys.length, d.site))}
     ${reportForm(d.site)}
+    ${d.revize ? revizeCard(d) : ''}
     <div style="display:flex;gap:10px;justify-content:space-between;margin-top:14px;flex-wrap:wrap">
-      <button class="btn soft" data-act="add-ch">+ další komín</button>
+      <span style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn soft" data-act="add-ch">+ další komín</button>${d.revize ? '' : html`<button class="btn soft" data-act="add-rev">+ Výchozí revize</button>`}</span>
       <button class="btn primary" data-act="next">Pokračovat na platbu ›</button>
     </div>
-    ${photoCard(d)}
+    ${photoCard(d, undefined, !!d.revize)}
     <div class="card" style="margin-top:12px">
       <label class="field"><span>Interní poznámka (netiskne se)</span><textarea id="i-note" data-bind="note" placeholder="Jen pro tebe, např. co nabídnout příště">${d.note}</textarea></label>
     </div>
   `);
   const redraw = () => stepForm(box, ctx);
   wire(box, ctx, redraw);
+  box.querySelector('[data-act="add-rev"]')?.addEventListener('click', async () => {
+    setRevize(d, true); await saveDraft(d); redraw();
+    box.querySelector('.revize-card')?.scrollIntoView({ block: 'start' });
+    toast(`Výchozí revize přidána – na dokladu ${fmtMoney(settings().cenik.revize)}`);
+  });
+  box.querySelector('[data-act="del-rev"]')?.addEventListener('click', async () => {
+    const ok = await modal({ title: 'Odebrat výchozí revizi?', body: '<p>Protokol pro technika se nevytvoří a z dokladu zmizí položka za revizi.</p>', actions: [{ label: 'Zpět', value: false }, { label: 'Odebrat', value: true, kind: 'danger' }] });
+    if (!ok) return;
+    setRevize(d, false); await saveDraft(d); redraw();
+  });
   box.querySelector('[data-act="add-ch"]').addEventListener('click', async () => {
     const n = d.chimneys.length + 1;
     d.chimneys.push(chimneyFrom({ id: uid('k_'), label: `Komín ${n}`, fuel: 'tuha', appliances: [{}] }));
@@ -356,9 +377,12 @@ function stepForm(box, ctx) {
 
 
 // ---------- Fotodokumentace (zpráva i protokol) ----------
-function photoCard(d, hint = 'Nefotí se do zprávy, jen do karty zákazníka.') {
+function photoCard(d, hint = 'Nefotí se do zprávy, jen do karty zákazníka.', checklist = false) {
+  const list = checklist ? photoChecklist(d.photos) : [];
   return html`<div class="card" style="margin-top:12px">
-      <div class="card-title"><h3>Fotodokumentace</h3><label class="btn small soft">+ Vyfotit<input type="file" accept="image/*" capture="environment" id="v-photo" hidden></label></div>
+      <div class="card-title"><h3>Fotodokumentace</h3>${checklist ? html`<span class="sub">${list.filter((x) => x.ok).length} z ${list.length} povinných pro technika</span>` : ''}<span class="grow"></span><label class="btn small soft">+ Vyfotit<input type="file" accept="image/*" capture="environment" id="v-photo" hidden></label><label class="btn small soft">Z Fotek<input type="file" accept="image/*" multiple id="v-photo-lib" hidden></label></div>
+      ${checklist ? html`<div class="photo-check">${list.map((x) => html`<span class="tag ${x.ok ? 'ok' : 'warn'}">${x.ok ? '✓ ' : ''}${x.label}</span>`)}</div>
+        <p class="sub" style="margin:0 0 8px">Technik převezme revizi jen s kompletní fotodokumentací. Štítek fotky se vybere sám${hasAi() ? '' : ' (bez AI ho vybereš)'}, případně ho oprav. Fotky se přidají do protokolu pro technika.</p>` : ''}
       ${(d.photos || []).length ? html`<div class="photo-grid">${d.photos.map((ph, i) => html`<figure data-pid="${ph.id}"><img src="${ph.data}" alt="${ph.tag || 'fotka'}"><figcaption>
         <select data-ptag="${i}" aria-label="Štítek fotky">${['', ...PHOTO_TAGS].map((t) => html`<option value="${t}" ${ph.tag === t ? 'selected' : ''}>${t || (ph.pending ? 'označuji…' : '— štítek —')}</option>`)}</select>
         <button class="btn small" data-pdel="${i}" aria-label="Smazat fotku">✕</button>
@@ -366,22 +390,39 @@ function photoCard(d, hint = 'Nefotí se do zprávy, jen do karty zákazníka.')
         : html`<p class="sub" style="margin:0">Štítek, kouřovod, ústí, závady… ${hasAi() ? 'Fotky se samy označí.' : 'Štítek fotce vybereš.'} ${hint}</p>`}
     </div>`;
 }
+function refreshChecklist(box, d) {
+  const el = box.querySelector('.photo-check');
+  if (!el) return;
+  const list = photoChecklist(d.photos);
+  el.innerHTML = String(html`${list.map((x) => html`<span class="tag ${x.ok ? 'ok' : 'warn'}">${x.ok ? '✓ ' : ''}${x.label}</span>`)}`);
+  const cnt = el.closest('.card').querySelector('.card-title .sub');
+  if (cnt) cnt.textContent = `${list.filter((x) => x.ok).length} z ${list.length} povinných pro technika`;
+}
 function wirePhotos(box, d, redraw) {
-  box.querySelector('#v-photo').addEventListener('change', async (ev) => {
-    const f = ev.target.files?.[0]; if (!f) return;
+  const add = async (files) => {
     d.photos = d.photos || [];
-    const ph = { id: uid('p_'), data: await photoData(f), tag: '', note: '', at: new Date().toISOString(), pending: hasAi() };
-    d.photos.push(ph); await saveDraft(d); redraw();
-    if (!hasAi()) return;
-    try { const r = await tagPhoto(ph.data); ph.tag = PHOTO_TAGS.includes(r.tag) ? r.tag : 'jiné'; ph.note = r.note || ''; } catch { /* štítek vybere ručně */ }
-    ph.pending = false; await saveDraft(d);
-    const fig = box.querySelector(`[data-pid="${ph.id}"]`);
-    if (fig) {
-      const sel = fig.querySelector('select'); sel.options[0].textContent = '— štítek —'; sel.value = ph.tag;
-      if (ph.note) { const sp = document.createElement('span'); sp.className = 'sub'; sp.style.width = '100%'; sp.textContent = ph.note; fig.querySelector('figcaption').appendChild(sp); }
+    const added = [];
+    for (const f of files) {
+      const ph = { id: uid('p_'), data: await photoData(f), tag: '', note: '', at: new Date().toISOString(), pending: hasAi() };
+      d.photos.push(ph); added.push(ph);
     }
-  });
-  box.querySelectorAll('[data-ptag]').forEach((sel) => sel.addEventListener('change', async () => { d.photos[Number(sel.dataset.ptag)].tag = sel.value; await saveDraft(d); }));
+    await saveDraft(d); redraw();
+    if (!hasAi()) return;
+    for (const ph of added) {
+      try { const r = await tagPhoto(ph.data); ph.tag = PHOTO_TAGS.includes(r.tag) ? r.tag : 'jiné'; ph.note = r.note || ''; } catch { /* štítek vybere ručně */ }
+      ph.pending = false; await saveDraft(d);
+      // bez překreslení celé stránky (ať se nepřeruší psaní jinde)
+      const fig = box.querySelector(`[data-pid="${ph.id}"]`);
+      if (fig) {
+        const sel = fig.querySelector('select'); sel.options[0].textContent = '— štítek —'; sel.value = ph.tag;
+        if (ph.note) { const sp = document.createElement('span'); sp.className = 'sub'; sp.style.width = '100%'; sp.textContent = ph.note; fig.querySelector('figcaption').appendChild(sp); }
+      }
+      refreshChecklist(box, d);
+    }
+  };
+  box.querySelector('#v-photo').addEventListener('change', (ev) => { if (ev.target.files?.length) add([...ev.target.files]); });
+  box.querySelector('#v-photo-lib')?.addEventListener('change', (ev) => { if (ev.target.files?.length) add([...ev.target.files]); });
+  box.querySelectorAll('[data-ptag]').forEach((sel) => sel.addEventListener('change', async () => { d.photos[Number(sel.dataset.ptag)].tag = sel.value; await saveDraft(d); refreshChecklist(box, d); }));
   box.querySelectorAll('[data-pdel]').forEach((b) => b.addEventListener('click', async () => { d.photos.splice(Number(b.dataset.pdel), 1); await saveDraft(d); redraw(); }));
 }
 
@@ -502,45 +543,92 @@ function chimneyForm(k, i, total, site = {}) {
     </div>`;
 }
 
-// ---------- 1b) Protokol k revizi ----------
+// ---------- 1b) Výchozí revize – protokol pro revizního technika ----------
+// řádky, které zpráva nemá (společné pro zprávu s revizí i pro nový komín)
+function revRows(q, p, ep) {
+  const row = frow;
+  return {
+    purpose: () => row('Určení revize', html`<div class="chips">${PURPOSES.map(([v, l]) => chipOne(`${q}.purpose`, v, l, p.purpose))}</div>`),
+    liner: () => row('Vložka', html`<div class="chips">${P_LINERS.map((x) => chipOne(`${q}.liner`, x, x, ep.liner))}</div>`),
+    opening: () => row('Vybírací otvor je umístěn', inp(`${q}.openingPlace`, p.openingPlace || ep.openingPlace, { ph: 'např. v patě komína v 1. NP' })),
+    plastered: () => row('Komín po celé délce', html`<div class="inline">${chipOne(`${q}.plastered`, true, 'omítnutý', p.plastered)}${chipOne(`${q}.plastered`, false, 'není omítnutý', p.plastered)}${!p.plastered ? inp(`${q}.plasteredWhere`, p.plasteredWhere, { ph: 'kde není', w: '240px' }) : ''}</div>`),
+    manufacturer: () => row('Výrobce komína, komponentů či vložek', inp(`${q}.manufacturer`, p.manufacturer, { ph: 'např. Schiedel, Komínservis, nezjištěn' })),
+    contractor: () => row('Zhotovitel spalinové cesty', html`<div class="inline">${CONTRACTORS.map((x) => chipOne(`${q}.contractor`, x, x, p.contractor))}${p.contractor === 'firma' ? inp(`${q}.contractorName`, p.contractorName, { ph: 'název firmy', w: '260px' }) : ''}</div>`),
+    distance: () => row('5 cm od spalných konstrukcí', html`<div class="inline">${chipOne(`${q}.safeDistance`, true, 'ano', p.safeDistance)}${chipOne(`${q}.safeDistance`, false, 'NENÍ', p.safeDistance)}${!p.safeDistance ? inp(`${q}.safeDistanceWhere`, p.safeDistanceWhere, { ph: 'kde není', w: '240px' }) : ''}</div>`),
+    fan: () => row('Další ventilátor v prostoru spotřebiče', html`<div class="inline">${chipOne(`${q}.fan`, true, 'ano', p.fan)}${chipOne(`${q}.fan`, false, 'ne', p.fan)}${p.fan ? inp(`${q}.fanWhat`, p.fanWhat, { ph: 'jaký / kde, např. digestoř v kuchyni', w: '280px' }) : ''}</div>`),
+  };
+}
+
+// údaje převzaté ze zprávy – náhled, ať je vidět, co v protokolu bude a co chybí
+function derivedList(ep) {
+  const num = (v) => String(v ?? '').replace('.', ',');
+  const fm = ep.flue.material === 'jiný' ? ep.flue.materialOther || 'jiný' : ep.flue.material;
+  return [
+    ['Spotřebič – značka/typ, výkon', [ep.brand, ep.kw ? `${num(ep.kw)} kW` : ''].filter(Boolean).join(', ')],
+    ['Druh paliva', ep.fuelText], ['Umístění / patro', ep.placementText],
+    ['Kouřovod', [fm, flueText(ep.flue)].filter(Boolean).join(', ')],
+    ['Stavební / účinná výška', ep.buildHeight || ep.effHeight ? `${num(ep.buildHeight) || '?'} m / ${num(ep.effHeight) || '?'} m` : ''],
+    ['Průměr vložky', ep.linerDiameterCm ? `${ep.linerDiameterCm} cm` : ''],
+    ['Čištění se provádí', ep.cleaning.join(', ')],
+    ['Popis stavby, střecha', [ep.building, ep.roof === 'jiná' ? ep.roofOther : ep.roof].filter(Boolean).join(' · ')],
+    ['Přívod vzduchu', ep.airSupply],
+    ['Neodstraněné závady', protocolDefects(ep).join('; ') || 'žádné'],
+  ];
+}
+
+function revizeCard(d) {
+  const q = 'protocol';
+  const p = d.protocol;
+  const ep = effectiveProtocol(d);
+  const R = revRows(q, p, ep);
+  const k = d.chimneys.find((x) => x.id === d.protocolChimneyId) || d.chimneys[0];
+  return html`<div class="card fcard revize-card" style="margin-top:12px">
+    <div class="card-title"><h2>Výchozí revize – protokol pro technika</h2><button class="btn small" data-act="del-rev">Odebrat revizi</button></div>
+    <p class="sub" style="margin:0 0 8px">Technické údaje se převezmou ze zprávy výše. Tady doplň jen to, co zpráva nemá. Protokol bude na formuláři revizního technika, s tvým razítkem a podpisem objednavatele.</p>
+    ${d.chimneys.length > 1 ? frow('Komín', html`<div class="chips">${d.chimneys.map((x, i) => chipOne('protocolChimneyId', x.id, `${i + 1}) ${x.label}`, k?.id))}</div>`) : ''}
+    ${k && k.appliances.length > 1 ? frow('Spotřebič', html`<div class="chips">${k.appliances.map((a, i) => chipOne(`${q}.applianceIdx`, i, `${i + 1}. ${a.kind === 'jiný' ? a.kindOther : a.kind}${a.brand ? ` ${a.brand}` : ''}`, p.applianceIdx || 0))}</div>`) : ''}
+    ${R.purpose()}${R.liner()}${R.opening()}${R.plastered()}${R.manufacturer()}${R.contractor()}${R.distance()}${R.fan()}
+    <div class="desc-preview">
+      <div class="card-title"><h3>Převezme se ze zprávy</h3></div>
+      <ul>${derivedList(ep).map(([l, v]) => html`<li>${l}: ${v ? html`<b>${v}</b>` : html`<span class="tag warn">chybí – doplň ve zprávě</span>`}</li>`)}</ul>
+    </div>
+  </div>`;
+}
+
+// nový komín (ještě se netopilo): jen protokol, vyplní se celý tady
 function stepProtocol(box, ctx) {
   const { d, customer } = ctx;
   const p = d.protocol;
   const q = 'protocol';
+  const ep = effectiveProtocol(d);
+  const R = revRows(q, p, ep);
   const obj = customer.objects.find((o) => o.id === d.objectId) || customer.objects[0];
-  const row = (title, content) => html`<div class="frow"><span class="flabel">${title}</span><div class="fval">${content}</div></div>`;
+  const row = frow;
   const e = p.flue.elbows;
   box.innerHTML = String(html`
     <div class="card fcard">
-      <div class="card-title"><h2>Protokol – revize spalinové cesty</h2><span class="sub">podklad pro revizní techničku</span></div>
+      <div class="card-title"><h2>Výchozí revize – protokol</h2><span class="sub">nový komín · na formuláři revizního technika</span></div>
       ${obj.chimneys.length > 1 ? row('Komín', html`<div class="chips">${obj.chimneys.map((k) => chipOne('protocolChimneyId', k.id, k.label, d.protocolChimneyId))}</div>`) : ''}
-      ${row('Určení revize', html`<div class="chips">${PURPOSES.map(([v, l]) => chipOne(`${q}.purpose`, v, l, p.purpose))}</div>`)}
-      ${row('Číslo kontrolní zprávy', inp(`${q}.checkReportNo`, p.checkReportNo, { ph: 'např. 5/10/2026', w: '200px' }))}
-      ${row('Spotřebič', html`<div class="inline">${inp(`${q}.brand`, p.brand, { ph: 'značka / typ', w: '280px' })}${inp(`${q}.kw`, p.kw, { ph: 'kW', mode: 'decimal', w: '90px' })}</div>`)}
-      ${row('Druh paliva', inp(`${q}.fuelText`, p.fuelText, { ph: 'dřevo, uhlí, zemní plyn…', w: '280px' }))}
-      ${row('Umístění / patro', inp(`${q}.placementText`, p.placementText, { ph: '1. NP, obývací pokoj' }))}
-      ${row('Kouřovod', html`<div class="chips">${P_FLUES.map((x) => chipOne(`${q}.flue.material`, x, x, p.flue.material))}</div>
+      ${R.purpose()}
+      ${row('Spotřebič – značka/typ', html`<div class="inline">${inp(`${q}.brand`, p.brand, { ph: 'značka / typ', w: '280px' })}${inp(`${q}.kw`, p.kw, { ph: 'kW', mode: 'decimal', w: '90px' })}<span class="sub">kW</span></div>`)}
+      ${row('Druh paliva', html`<div class="chips">${['dřevo', 'uhlí', 'pelety', 'zemní plyn', 'propan (LPG)', 'topný olej'].map((x) => chipOne(`${q}.fuelText`, x, x, p.fuelText))}</div><div style="margin-top:8px">${inp(`${q}.fuelText`, p.fuelText, { ph: 'nebo napiš', w: '280px' })}</div>`)}
+      ${row('Umístění spotřebiče / patro', inp(`${q}.placementText`, p.placementText, { ph: 'např. 1. NP, obývací pokoj' }))}
+      ${row('Kouřovod', html`<div class="chips">${[...P_FLUES, 'jiný'].map((x) => chipOne(`${q}.flue.material`, x, x, p.flue.material))}${p.flue.material === 'jiný' ? inp(`${q}.flue.materialOther`, p.flue.materialOther, { ph: 'jaký', w: '200px' }) : ''}</div>
         <div class="inline" style="margin-top:8px">${inp(`${q}.flue.diameterCm`, p.flue.diameterCm, { ph: 'průměr cm', mode: 'decimal', w: '120px' })}${inp(`${q}.flue.length`, p.flue.length, { ph: 'délka m', mode: 'decimal', w: '110px' })}</div>
         <div class="inline" style="margin-top:8px">${[['e90', '90°'], ['e45', '45°'], ['flex', 'flexi']].map(([key, l]) => html`<span class="counter"><button type="button" data-inc="${q}.flue.elbows.${key}|-1" aria-label="ubrat">−</button><b>${e[key] || 0}× ${l}</b><button type="button" data-inc="${q}.flue.elbows.${key}|1" aria-label="přidat">+</button></span>`)}
         ${chipBool(`${q}.flue.elbows.none`, e.none, 'bez kolen')}<span class="sub">${elbowsText(e)}</span></div>`)}
-      ${row('Výšky a vložka', html`<div class="inline">${inp(`${q}.buildHeight`, p.buildHeight, { ph: 'stavební výška m', mode: 'decimal', w: '160px' })}${inp(`${q}.effHeight`, p.effHeight, { ph: 'účinná výška m', mode: 'decimal', w: '150px' })}${inp(`${q}.linerDiameterCm`, p.linerDiameterCm, { ph: 'průměr vložky cm', mode: 'decimal', w: '160px' })}</div>`)}
-      ${row('Vložka', html`<div class="chips">${P_LINERS.map((x) => chipOne(`${q}.liner`, x, x, p.liner))}</div>`)}
-      ${row('Čištění se provádí', html`<div class="chips">${CLEANING.map((x) => chipMany(`${q}.cleaning`, x, x, p.cleaning))}</div>`)}
-      ${row('Vybírací otvor', inp(`${q}.openingPlace`, p.openingPlace, { ph: 'kde je umístěn, např. 1. NP', w: '280px' }))}
-      ${row('Omítnutý po celé délce', html`<div class="inline">${chipOne(`${q}.plastered`, true, 'ano', p.plastered)}${chipOne(`${q}.plastered`, false, 'ne', p.plastered)}${!p.plastered ? inp(`${q}.plasteredWhere`, p.plasteredWhere, { ph: 'kde není', w: '240px' }) : ''}</div>`)}
-      ${row('Výrobce komína / vložek', inp(`${q}.manufacturer`, p.manufacturer, { ph: 'např. Schiedel' }))}
-      ${row('Zhotovitel', html`<div class="inline">${CONTRACTORS.map((x) => chipOne(`${q}.contractor`, x, x, p.contractor))}${p.contractor === 'odborná firma' ? inp(`${q}.contractorName`, p.contractorName, { ph: 'název firmy / nezjištěn', w: '260px' }) : ''}</div>`)}
-      ${row('Popis stavby', inp(`${q}.building`, p.building, { ph: 'rodinný dům', w: '280px' }))}
+      ${row('Výšky a vložka', html`<div class="inline"><span class="sub">stavební</span>${inp(`${q}.buildHeight`, p.buildHeight, { ph: 'm', mode: 'decimal', w: '90px' })}<span class="sub">účinná</span>${inp(`${q}.effHeight`, p.effHeight, { ph: 'm', mode: 'decimal', w: '90px' })}<span class="sub">průměr vložky</span>${inp(`${q}.linerDiameterCm`, p.linerDiameterCm, { ph: 'cm', mode: 'decimal', w: '90px' })}<span class="sub">cm</span></div>`)}
+      ${R.liner()}
+      ${row('Čištění komína se provádí', html`<div class="chips">${CLEANING.map((x) => chipMany(`${q}.cleaning`, x, x, p.cleaning))}</div>`)}
+      ${R.opening()}${R.plastered()}${R.manufacturer()}${R.contractor()}
+      ${row('Popis stavby', html`<div class="chips">${['rodinný dům', 'novostavba RD', 'bytový dům', 'chata / chalupa', 'provozovna'].map((x) => chipOne(`${q}.building`, x, x, p.building))}</div><div style="margin-top:8px">${inp(`${q}.building`, p.building, { ph: 'nebo napiš', w: '280px' })}</div>`)}
       ${row('Typ střechy', html`<div class="inline">${ROOFS.map((x) => chipOne(`${q}.roof`, x, x, p.roof))}${p.roof === 'jiná' ? inp(`${q}.roofOther`, p.roofOther, { ph: 'jaká', w: '200px' }) : ''}</div>`)}
-      ${row('Vzdálenost 5 cm od hořlavých', html`<div class="inline">${chipOne(`${q}.safeDistance`, true, 'ano', p.safeDistance)}${chipOne(`${q}.safeDistance`, false, 'není', p.safeDistance)}${!p.safeDistance ? inp(`${q}.safeDistanceWhere`, p.safeDistanceWhere, { ph: 'kde', w: '240px' }) : ''}</div>`)}
-      ${row('Přívod vzduchu', inp(`${q}.airSupply`, p.airSupply, { ph: 'z místnosti, externí přívod…' }))}
-      ${row('Další ventilátor', html`<div class="inline">${chipOne(`${q}.fan`, true, 'ano', p.fan)}${chipOne(`${q}.fan`, false, 'ne', p.fan)}${p.fan ? inp(`${q}.fanWhat`, p.fanWhat, { ph: 'jaký / kde, např. digestoř', w: '260px' }) : ''}</div>`)}
-      <h3 class="fsec">Zjištěné nedostatky</h3>
-      ${row('Odstraněné na místě', inp(`${q}.fixedText`, p.fixedText, { ph: 'žádné' }))}
-      ${row('Neodstraněné', html`<div class="chips">${DEFECTS.map(([v, l]) => chipMany(`${q}.defects`, v, l, p.defects))}</div><div style="margin-top:8px">${inp(`${q}.defectOther`, p.defectOther, { ph: 'jiná závada – dopiš' })}</div>`)}
-      ${p.defects.length || p.defectOther.trim() ? row('Termín odstranění', html`<div class="inline">${chipOne(`${q}.deadline.mode`, 'neprodlene', 'neprodleně', p.deadline.mode)}${chipOne(`${q}.deadline.mode`, 'nestanoven', 'nebyl stanoven', p.deadline.mode)}${chipOne(`${q}.deadline.mode`, 'datum', 'do data', p.deadline.mode)}${p.deadline.mode === 'datum' ? inp(`${q}.deadline.date`, p.deadline.date, { type: 'date', w: '180px' }) : ''}</div>`) : ''}
+      ${R.distance()}
+      ${row('Přívod vzduchu je zajištěn z', html`<div class="chips">${one(`${q}.airSupply`, 'air', AIR_SUPPLY, p.airSupply)}</div>`)}
+      ${R.fan()}
+      ${row('Závady neodstraněné na místě', html`<div class="chips">${DEFECTS.map(([v, l]) => chipMany(`${q}.defects`, v, l, p.defects))}</div><div style="margin-top:8px">${inp(`${q}.defectOther`, p.defectOther, { ph: 'jiná závada – dopiš' })}</div>`)}
     </div>
-    ${photoCard(d, 'Fotky se přidají na konec PDF protokolu jako příloha „Fotodokumentace“ pro revizní techničku.')}
+    ${photoCard(d, 'Fotky se přidají do protokolu pro technika.', true)}
     <div style="display:flex;justify-content:flex-end;margin-top:14px"><button class="btn primary" data-act="next">Pokračovat na platbu ›</button></div>
   `);
   wire(box, ctx, () => stepProtocol(box, ctx));
@@ -646,6 +734,11 @@ function stepSign(box, ctx) {
   const needsSign = d.payment.method !== 'faktura';
   const total = paymentTotal(d.payment.items);
   const warns = d.kind === 'zprava' ? warnings(d) : [];
+  const rev = hasRevize(d);
+  if (rev) {
+    const miss = photoChecklist(d.photos).filter((x) => !x.ok).map((x) => x.label);
+    if (miss.length) warns.unshift({ text: `Fotky pro revizního technika chybí: ${miss.join(', ')}. Bez kompletní fotodokumentace revizi nepřevezme.` });
+  }
   box.innerHTML = String(html`
     ${gaps.length ? html`<div class="card warnbox">
       <h3>Než to zákazník podepíše – chybí:</h3>
@@ -659,7 +752,7 @@ function stepSign(box, ctx) {
     <div class="grid c2" style="align-items:start">
       <div class="card">
         <h3 style="margin-bottom:8px">Souhrn</h3>
-        ${d.kind === 'protokol' ? html`<div class="kv"><span>Protokol k revizi</span><b>${label(PURPOSES, d.protocol.purpose) || '— určení nevybráno —'}<br><span class="sub">${d.protocol.brand}</span></b></div>` : ''}
+        ${rev ? html`<div class="kv"><span>Výchozí revize</span><b>${label(PURPOSES, effectiveProtocol(d).purpose) || '— určení nevybráno —'}<br><span class="sub">${effectiveProtocol(d).brand} · ${(d.photos || []).length} fotek</span></b></div>` : ''}
         ${d.chimneys.map((k, i) => html`<div class="kv"><span>${d.chimneys.length > 1 ? `${i + 1}) ` : ''}${k.label}</span><span><b>${label(CONCLUSIONS, k.conclusion) || '— závěr nevybrán —'}</b><br><span class="sub">${FUEL_LABEL[k.fuel]} · ${k.appliances.map((a) => (a.kind === 'jiný' ? a.kindOther : a.kind)).join(' + ')}</span></span></div>`)}
         <div class="kv"><span>Platba</span><b>${fmtMoney(total)} · ${METHOD_LABEL[d.payment.method] || '—'}</b></div>
       </div>
@@ -669,11 +762,15 @@ function stepSign(box, ctx) {
           <button type="button" class="sig-tile" data-act="sign">${d.signature ? html`<img src="${d.signature}" alt="Podpis zákazníka">` : html`<span><span class="big-hint">Ťukni a podepiš</span><br>otevře se velké pole přes celou obrazovku</span>`}</button>
           <p class="sub" style="margin:6px 0 0">${displayName(customer)} podepisuje příjmový doklad (platbu ${fmtMoney(total)}).</p>`
         : html`<h3>Bez podpisu zákazníka</h3><p class="sub">Při platbě fakturou zákazník nic nepodepisuje. Na zprávě bude jen tvoje razítko a podpis.</p>`}
+        ${rev ? html`
+          <div class="card-title" style="margin-top:14px"><h3>Podpis pod protokolem</h3>${d.protocolSignature ? html`<button class="btn small" data-act="clear-proto">Smazat</button>` : ''}</div>
+          <button type="button" class="sig-tile" data-act="sign-proto">${d.protocolSignature ? html`<img src="${d.protocolSignature}" alt="Podpis objednavatele pod protokolem">` : html`<span><span class="big-hint">Ťukni a podepiš protokol</span><br>souhlas s předáním údajů reviznímu technikovi</span>`}</button>
+          <p class="sub" style="margin:6px 0 0">Bez podpisu objednavatele technik protokol nepřevezme.</p>` : ''}
       </div>
     </div>
     <div style="display:flex;justify-content:space-between;margin-top:14px">
       <button class="btn" data-act="back">‹ Zpět na platbu</button>
-      <button class="btn primary" data-act="finish">${icon('check')} Dokončit a vytvořit ${{ doklad: 'doklad', protokol: 'protokol' }[d.kind] || 'zprávu'}</button>
+      <button class="btn primary" data-act="finish">${icon('check')} Dokončit a vytvořit ${{ doklad: 'doklad', protokol: 'protokol' }[d.kind] || (d.revize ? 'zprávu a protokol' : 'zprávu')}</button>
     </div>
   `);
   if (needsSign) {
@@ -684,6 +781,12 @@ function stepSign(box, ctx) {
     });
     box.querySelector('[data-act="clear"]')?.addEventListener('click', async () => { d.signature = null; await saveDraft(d); stepSign(box, ctx); });
   }
+  box.querySelector('[data-act="sign-proto"]')?.addEventListener('click', async () => {
+    const png = await signSheet({ title: `Podpis pod protokolem – ${displayName(customer)}`, sub: 'Objednavatel souhlasí s předáním informací reviznímu technikovi, který revizi vystaví a předá objednavateli.' });
+    if (!png) return;
+    d.protocolSignature = png; await saveDraft(d); stepSign(box, ctx);
+  });
+  box.querySelector('[data-act="clear-proto"]')?.addEventListener('click', async () => { d.protocolSignature = null; await saveDraft(d); stepSign(box, ctx); });
   box.querySelector('[data-act="fix"]')?.addEventListener('click', () => goStep(ctx, d.kind === 'doklad' ? 'platba' : 'formular'));
   box.querySelectorAll('[data-warn]').forEach((btn) => btn.addEventListener('click', async () => {
     if (btn.dataset.warn === 'revnote') { d.site = d.site || {}; d.site.notes = [...(d.site.notes || []), REVISION_NOTE]; await saveDraft(d); toast('Poznámka přidána'); stepSign(box, ctx); }
@@ -692,6 +795,10 @@ function stepSign(box, ctx) {
   box.querySelector('[data-act="finish"]').addEventListener('click', async (e) => {
     if (needsSign && !d.signature) {
       const ok = await modal({ title: 'Bez podpisu zákazníka?', body: '<p>Zákazník se zatím nepodepsal. Chceš dokončit i tak?</p>', actions: [{ label: 'Zpět k podpisu', value: false }, { label: 'Dokončit bez podpisu', value: true, kind: 'primary' }] });
+      if (!ok) return;
+    }
+    if (rev && !d.protocolSignature) {
+      const ok = await modal({ title: 'Protokol bez podpisu?', body: '<p>Objednavatel ještě nepodepsal protokol. Revizní technik převezme jen podepsaný protokol.</p>', actions: [{ label: 'Zpět k podpisu', value: false }, { label: 'Dokončit i tak', value: true, kind: 'primary' }] });
       if (!ok) return;
     }
     e.target.disabled = true;
@@ -730,6 +837,20 @@ function stepDone(box, ctx) {
       </div>
       ${customer.phones?.[0] ? html`<p class="sub">Telefon: ${customer.phones[0]}${customer.email ? ` · e-mail: ${customer.email}` : ''}</p>` : ''}
     </div>
+    ${hasRevize(d) ? (() => {
+      const t = settings().revize || {};
+      const last = (d.techSent || []).at(-1);
+      return html`<div class="card" style="margin-top:12px">
+        <div class="card-title"><h3>Revizní technik</h3><span class="sub">${t.technik || html`<a href="#nastaveni-revize">doplň v Nastavení → Výchozí revize</a>`}${t.email ? ` · ${t.email}` : ''}</span></div>
+        <p class="sub" style="margin:0 0 10px">Protokol podepsaný objednavatelem s fotodokumentací (${(d.photos || []).length} fotek)${d.kind === 'zprava' ? ' a zpráva o kontrole a čištění' : ''}. ${last ? html`<b>Odesláno ${fmtDate(new Date(last.at))} (${last.how}).</b>` : 'Zatím neodesláno.'}</p>
+        <div class="share-row">
+          <button class="btn big ${last ? '' : 'primary'}" data-tech="email" ${hasHelper() && t.email ? '' : 'disabled'}>E-mailem technikovi</button>
+          <button class="btn big" data-tech="share">WhatsApp / Sdílet</button>
+          <button class="btn big soft" data-act="proto-preview">Náhled protokolu</button>
+        </div>
+        ${hasHelper() && t.email ? '' : html`<p class="sub" style="margin:8px 0 0">${t.email ? 'E-mail rovnou z aplikace jde po nastavení pomocníka Google.' : 'E-mail technika doplň v Nastavení → Výchozí revize.'}</p>`}
+      </div>`;
+    })() : ''}
     <div id="eet-state"></div>
     <div id="preview"></div>
     <div style="display:flex;justify-content:space-between;margin-top:14px">
@@ -742,6 +863,19 @@ function stepDone(box, ctx) {
     if (ok) { d.sent = [...(d.sent || []), { how: b.dataset.share, at: new Date().toISOString() }]; await saveDraft(d); }
   }));
   renderEetState(box.querySelector('#eet-state'), d);
+  box.querySelectorAll('[data-tech]').forEach((b) => b.addEventListener('click', async () => {
+    b.disabled = true;
+    try {
+      const how = await sendToTechnician(d, customer, b.dataset.tech);
+      if (how) { d.techSent = [...(d.techSent || []), { how, at: new Date().toISOString() }]; }
+      await saveDraft(d);
+      if (how) { toast('Podklady technikovi odeslány'); stepDone(box, ctx); }
+    } catch (err) { toast(err.message); } finally { b.disabled = false; }
+  }));
+  box.querySelector('[data-act="proto-preview"]')?.addEventListener('click', async () => {
+    if (!d.protocolPdf) { const { buildProtocolPdf } = await import('../pdf.js'); d.protocolPdf = await buildProtocolPdf(d, customer, settings()); await saveDraft(d); }
+    openPdfViewer(d.protocolPdf, `Protokol – revize ${d.no}`);
+  });
   box.querySelector('[data-act="edit"]').addEventListener('click', async () => {
     if (await reopenDoc(d)) { ctx.d = await get('documents', d.id); draw(ctx); }
   });
